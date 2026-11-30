@@ -40,8 +40,13 @@ function dashboard(){
  const invoices=db.orders.filter(o=>o.invoice),low=db.products.filter(p=>p.stock<=4),months=[];
  for(let i=5;i>=0;i--){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-i);const month=d.toLocaleDateString('sv-SE').slice(0,7);months.push([month,invoices.filter(o=>o.issued.startsWith(month)).reduce((a,o)=>a+o.total,0)])}
  const sums=['Efectivo','Tarjeta','Transferencia'].map(m=>[m,db.payments.filter(p=>p.method===m).reduce((a,p)=>a+p.cents,0)]);
- const stats=[['Ventas totales',money(invoices.reduce((a,o)=>a+o.total,0)/100),'Según facturas emitidas'],['Facturas pendientes',invoices.filter(o=>balance(o)>0).length,'Por cobrar: '+money(invoices.reduce((a,o)=>a+balance(o),0)/100)],['Alertas de stock bajo',low.length,'Productos por reponer'],['Clientes activos',db.clients.length,'En directorio']];
- return '<div class="stats">'+stats.map(([s,n,h])=>'<article class="card"><small>'+s+'</small><strong>'+n+'</strong><small>'+h+'</small></article>').join('')+'</div><div class="panels">'+card('Ventas por mes (DOP)','<p>Últimos 6 meses según facturas emitidas</p><div class="bars">'+months.map(([m,n])=>'<div title="'+money(n/100)+'"><i style="height:'+150*n/Math.max(1,...months.map(x=>x[1]))+'px"></i><small>'+m+'</small></div>').join('')+'</div>')+card('Cobros por método',sums.map(([m,n])=>m+' · '+money(n/100)+'<progress value="'+n+'" max="'+Math.max(1,sums.reduce((a,x)=>a+x[1],0))+'"></progress>').join(''))+card('Pedidos recientes',table(['Pedido','Cliente','Total'],db.orders.slice(-5).reverse().map(o=>[o.id,esc(o.client),money(o.total/100)])))+card('Stock bajo',table(['Producto','Existencia'],low.slice(0,5).map(p=>[esc(p.name),p.stock])))+'</div>';
+ const stats=[['Ventas totales',money(invoices.reduce((a,o)=>a+o.total,0)/100),'Según facturas emitidas'],['Facturas pendientes',invoices.filter(o=>balance(o)>0).length,'Por cobrar: '+money(invoices.reduce((a,o)=>a+balance(o),0)/100)],['Alertas de stock bajo',low.length,'Productos por reponer'],['Clientes de la tienda',storeData.clients.state==='ready'?storeData.clients.rows.length:'—','Cuentas registradas en Supabase'],['Pedidos de la tienda',storeData.orders.state==='ready'?storeData.orders.rows.length:'—','Pedidos realizados en el checkout']];
+ return '<div class="stats">'+stats.map(([s,n,h])=>'<article class="card"><small>'+s+'</small><strong>'+n+'</strong><small>'+h+'</small></article>').join('')+'</div>'+storefrontDashboard()+'<div class="panels">'+card('Ventas por mes (DOP)','<p>Últimos 6 meses según facturas emitidas</p><div class="bars">'+months.map(([m,n])=>'<div title="'+money(n/100)+'"><i style="height:'+150*n/Math.max(1,...months.map(x=>x[1]))+'px"></i><small>'+m+'</small></div>').join('')+'</div>')+card('Cobros por método',sums.map(([m,n])=>m+' · '+money(n/100)+'<progress value="'+n+'" max="'+Math.max(1,sums.reduce((a,x)=>a+x[1],0))+'"></progress>').join(''))+card('Pedidos manuales recientes',table(['Pedido','Cliente','Total'],db.orders.slice(-5).reverse().map(o=>[o.id,esc(o.client),money(o.total/100)])))+card('Stock bajo',table(['Producto','Existencia'],low.slice(0,5).map(p=>[esc(p.name),p.stock])))+'</div>';
+}
+function storefrontDashboard(){
+ const matches=()=>true;
+ return '<section aria-label="Actividad de la tienda en Supabase" style="display:grid;gap:16px;margin-bottom:22px">'+
+  storeRecords(false,matches,{preview:true})+storeRecords(true,matches,{preview:true})+'</section>';
 }
 function field(name,label,value='',type='text',attrs='required'){return '<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>'}
 function choice(name,label,items){return '<label>'+label+'<select required name="'+name+'">'+items.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>'}
@@ -90,23 +95,27 @@ function storeCustomer(order){
  return accountName(customer)||deliveryName(order.direccion)||order.direccion?.email||'Cliente de la tienda';
 }
 
-function storeRecords(clients,matches){
+function storeRecords(clients,matches,{preview=false}={}){
  const {rows,state}=clients?storeData.clients:storeData.orders;
  const loading=state==='loading'||state==='refreshing';
  const notice=loading?'<p role="status">Cargando registros de la tienda…</p>':
   state==='error'?'<p role="alert">No se pudieron cargar los registros de la tienda. Pulsa «Actualizar» para reintentar.</p>':'';
  const tools='<div class="toolbar"><button type="button" data-action="refreshStoreRecords" '+(loading?'disabled':'')+'>Actualizar</button></div>';
  const headers=clients?['Cliente','Teléfono','ID de cuenta']:['Pedido','Cliente','Unidades','Fecha','Estado','Total','Acciones'];
+ const visibleRows=preview?rows.slice(0,5):rows;
  const records=clients
-  ? rows.filter(client=>matches(accountName(client),client.telefono)).map(client=>[
+  ? visibleRows.filter(client=>matches(accountName(client),client.telefono)).map(client=>[
     esc(accountName(client)),esc(client.telefono||'—'),esc(client.id),
    ])
-  : rows.filter(order=>matches(reference(order),order.id,storeCustomer(order),order.direccion?.email)).map(order=>[
+  : visibleRows.filter(order=>matches(reference(order),order.id,storeCustomer(order),order.direccion?.email)).map(order=>[
     esc(reference(order)),esc(storeCustomer(order)),(order.items??[]).reduce((sum,item)=>sum+Number(item.qty||0),0),
     esc(orderDate(order)),badge('Registrado'),money(order.total),btn('viewStoreOrder','Ver pedido',order.id),
    ]);
- return card(clients?'Clientes registrados en la tienda':'Historial de pedidos de la tienda',
-  tools+notice+(state==='ready'||rows.length?table(headers,records):''));
+ const summary=preview
+  ? '<p><a href="#'+(clients?'clientes':'pedidos')+'">'+(clients?'Ver todos los clientes':'Ver todos los pedidos')+'</a></p>'
+  : '';
+ const title=clients?'Clientes registrados en la tienda':preview?'Pedidos recientes de la tienda':'Historial de pedidos de la tienda';
+ return card(title,tools+notice+(state==='ready'||rows.length?table(headers,records):'')+summary);
 }
 
 function viewStoreOrder(order){
