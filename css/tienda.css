@@ -47,3 +47,57 @@ body.dark-mode .nn-dialog [role=alert] { color: #ffaba2; }
   .navbar:has(.nn-nav-actions) .navbar-collapse { order: 3; }
   .navbar:has(.nn-nav-actions) .navbar-brand { margin-inline-end: auto; }
 }
+.nn-order-confirmation {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(460px, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1.5rem, 6vw, 2.6rem);
+  border-top: 4px solid currentColor;
+  border-radius: 0;
+  text-align: center;
+  font-family: var(--font-body);
+}
+.nn-order-confirmation-brand {
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  letter-spacing: .08em;
+}
+.nn-order-confirmation-brand span { color: #8c8c8c; }
+.nn-order-confirmation-check {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  margin: 1.2rem auto .9rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 1.3rem;
+}
+.nn-order-confirmation h2 {
+  margin: 0 0 .65rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 6vw, 2.3rem);
+  font-weight: 400;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+}
+.nn-order-confirmation-reference {
+  width: fit-content;
+  margin: 1.15rem auto;
+  padding: .4rem .75rem;
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: .82rem;
+}
+.nn-order-confirmation-actions { display: grid; gap: .6rem; }
+.nn-order-confirmation-actions .nn-primary { margin: 0; }
+.nn-order-confirmation .nn-order-confirmation-dismiss {
+  border: 1px solid var(--line);
+  padding: .65rem;
+}
+.nn-order-confirmation .nn-order-confirmation-dismiss:hover,
+.nn-order-confirmation .nn-order-confirmation-dismiss:focus-visible {
+  border-color: currentColor;
+}

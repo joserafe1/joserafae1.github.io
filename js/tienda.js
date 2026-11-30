@@ -207,8 +207,28 @@ account.onsubmit=async e=>{
 };
 if(location.hash==='#registro')auth(true);
 if(location.hash==='#login')auth();
+const checkoutForm = $('#checkoutForm');
+const orderConfirmation = checkoutForm ? dialog('nn-order-confirmation', 'Pedido registrado') : null;
+if (orderConfirmation) {
+ orderConfirmation.removeAttribute('aria-label');
+ orderConfirmation.setAttribute('aria-labelledby', 'orderConfirmationTitle');
+ orderConfirmation.setAttribute('aria-describedby', 'orderConfirmationMessage');
+ orderConfirmation.innerHTML = `
+  <form method="dialog">
+   <button type="submit" class="nn-close" aria-label="Cerrar confirmación">×</button>
+   <div class="nn-order-confirmation-brand" aria-label="NO NAME">NO<span>.</span>NAME</div>
+   <span class="nn-order-confirmation-check" aria-hidden="true">✓</span>
+   <h2 id="orderConfirmationTitle">¡Gracias por tu pedido!</h2>
+   <p id="orderConfirmationMessage">Tu pedido quedó registrado. Puedes consultar los detalles en tu cuenta.</p>
+   <p class="nn-order-confirmation-reference">Pedido <strong></strong></p>
+   <div class="nn-order-confirmation-actions">
+    <a class="nn-primary" href="pedidos.html">Ver mis pedidos <span aria-hidden="true">↗</span></a>
+    <button type="submit" class="nn-order-confirmation-dismiss">Cerrar</button>
+   </div>
+  </form>`;
+}
 let pendingOrder=null;
-$('#checkoutForm')?.addEventListener('submit',async e=>{
+checkoutForm?.addEventListener('submit',async e=>{
  e.preventDefault();const f=e.target,items=cart();if(!items.length)return;
  if(!f.checkValidity()){f.classList.add('was-validated');f.reportValidity();return}
  const button=f.querySelector('[type=submit]');button.disabled=true;
@@ -218,9 +238,12 @@ $('#checkoutForm')?.addEventListener('submit',async e=>{
   const delivery=Object.fromEntries(["firstName","lastName","address","address2","country","province","zip","email"].map(id=>[id,document.getElementById(id).value]));
   const payload=JSON.stringify({items,delivery});
   if(pendingOrder?.payload!==payload)pendingOrder={id:crypto.randomUUID(),payload};
-  await placeOrder(items,delivery,pendingOrder.id);
+  const reference = pendingOrder.id;
+  await placeOrder(items,delivery,reference);
   pendingOrder=null;
   save([]);f.reset();f.classList.remove('was-validated');
-  alert('Pedido guardado en tu cuenta. Puedes consultarlo en Mis pedidos.');
+  orderConfirmation.querySelector('.nn-order-confirmation-reference strong').textContent =
+   '#' + reference.slice(0, 8).toUpperCase();
+  orderConfirmation.showModal();
  }catch(err){alert(err.message);refresh()}
 });
