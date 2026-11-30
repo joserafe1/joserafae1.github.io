@@ -9,6 +9,11 @@ const money=n=>'RD$ '+Number(n).toLocaleString('es-DO',{minimumFractionDigits:2,
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=()=>new Date().toLocaleDateString('sv-SE');
 let db,version,page,query='',filter='';
+let adminClient;
+const storeData = {
+ clients: { rows: [], state: 'loading' },
+ orders: { rows: [], state: 'loading' },
+};
 $('#logout').onclick=async()=>{
  try{await logout();location.replace('index.html#login')}
  catch{alert('No se pudo cerrar la sesión. Inténtalo de nuevo.')}
@@ -41,19 +46,95 @@ function dashboard(){
 function field(name,label,value='',type='text',attrs='required'){return '<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>'}
 function choice(name,label,items){return '<label>'+label+'<select required name="'+name+'">'+items.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>'}
 function settings(){const c=db.company;return '<div class="panels">'+card('Datos de la empresa','<p>Esta información aparece en el encabezado de las facturas.</p><form id="company">'+field('name','Nombre de la empresa',c.name)+['Documento fiscal','Teléfono','Correo','Dirección'].map((l,i)=>field('info'+i,l,c['info'+i],i===2?'email':'text','')).join('')+field('tax','IVA por defecto (%)',c.tax,'number','required min="0" max="100" step=".01"')+field('note','Nota al pie de la factura',c.note,'text','')+'<button>Guardar cambios</button></form>')+card('Roles y permisos','<h3>Administrador</h3><p>Acceso a clientes, inventario, pedidos, facturación, cobros y configuración.</p><small>Los registros se guardan en la base de datos de NO NAME.</small>')+'</div>'}
+const accountName = client => [client?.nombre, client?.apellido].filter(Boolean).join(' ');
+const deliveryName = address => [address?.firstName, address?.lastName].filter(Boolean).join(' ');
+const reference = order => '#' + order.id.slice(0,8).toUpperCase();
+const formatDate = new Intl.DateTimeFormat('es-DO', {
+ dateStyle:'medium', timeStyle:'short', timeZone:'America/Santo_Domingo',
+});
+const orderDate = order => formatDate.format(new Date(order.created_at));
+
+async function readStoreRecords(source, columns, orderQuery){
+ const records=[];
+ const pageSize=100;
+ for(let offset=0;;offset+=pageSize){
+  const {data,error}=await orderQuery(adminClient.from(source).select(columns))
+   .order('id').range(offset,offset+pageSize-1);
+  if(error) throw error;
+  records.push(...data);
+  if(data.length<pageSize) return records;
+ }
+}
+
+async function refreshStoreRecords(){
+ if(storeData.clients.state==='refreshing'||storeData.orders.state==='refreshing') return;
+ const sources=[
+  [storeData.clients,'perfiles','id,nombre,apellido,telefono',req=>req.eq('rol','cliente').order('nombre').order('apellido')],
+  [storeData.orders,'pedidos_cliente','id,usuario_id,created_at,items,total,direccion',req=>req.order('created_at',{ascending:false})],
+ ];
+ for(const [target] of sources) target.state='refreshing';
+ render();
+ await Promise.all(sources.map(async ([target,source,columns,sort])=>{
+  try{
+   target.rows=await readStoreRecords(source,columns,sort);
+   target.state='ready';
+  }catch{
+   target.state='error';
+  }
+ }));
+ render();
+}
+
+function storeCustomer(order){
+ const customer=storeData.clients.rows.find(entry=>entry.id===order.usuario_id);
+ return accountName(customer)||deliveryName(order.direccion)||order.direccion?.email||'Cliente de la tienda';
+}
+
+function storeRecords(clients,matches){
+ const {rows,state}=clients?storeData.clients:storeData.orders;
+ const loading=state==='loading'||state==='refreshing';
+ const notice=loading?'<p role="status">Cargando registros de la tienda…</p>':
+  state==='error'?'<p role="alert">No se pudieron cargar los registros de la tienda. Pulsa «Actualizar» para reintentar.</p>':'';
+ const tools='<div class="toolbar"><button type="button" data-action="refreshStoreRecords" '+(loading?'disabled':'')+'>Actualizar</button></div>';
+ const headers=clients?['Cliente','Teléfono','ID de cuenta']:['Pedido','Cliente','Unidades','Fecha','Estado','Total','Acciones'];
+ const records=clients
+  ? rows.filter(client=>matches(accountName(client),client.telefono)).map(client=>[
+    esc(accountName(client)),esc(client.telefono||'—'),esc(client.id),
+   ])
+  : rows.filter(order=>matches(reference(order),order.id,storeCustomer(order),order.direccion?.email)).map(order=>[
+    esc(reference(order)),esc(storeCustomer(order)),(order.items??[]).reduce((sum,item)=>sum+Number(item.qty||0),0),
+    esc(orderDate(order)),badge('Registrado'),money(order.total),btn('viewStoreOrder','Ver pedido',order.id),
+   ]);
+ return card(clients?'Clientes registrados en la tienda':'Historial de pedidos de la tienda',
+  tools+notice+(state==='ready'||rows.length?table(headers,records):''));
+}
+
+function viewStoreOrder(order){
+ const address=order.direccion??{};
+ const delivery=[deliveryName(address),address.email,address.address,address.address2,address.province,address.zip,address.country]
+  .filter(Boolean).map(esc).join('<br>');
+ const lines=(order.items??[]).map(item=>[esc(item.name),esc(item.size),esc(item.qty),money(item.price)]);
+ modal('Pedido '+reference(order),
+  '<p>'+esc(storeCustomer(order))+' · '+esc(orderDate(order))+'</p>'+
+  table(['Producto','Talla','Cantidad','Precio unitario'],lines)+
+  '<p><strong>Total: '+money(order.total)+'</strong></p>'+
+  (delivery?'<h3>Datos de entrega</h3><p>'+delivery+'</p>':'')+
+  '<small>Referencia: '+esc(order.id)+'</small>');
+}
+
 function listing(){
  let tools='',heads,rows;
  const search=placeholder=>'<input id="search" aria-label="Buscar" placeholder="'+placeholder+'" value="'+esc(query)+'">';
  const matches=(...parts)=>parts.join(' ').toLowerCase().includes(query.toLowerCase());
  if(page==='clientes'){
- tools=search('Buscar nombre, documento o correo')+btn('client','＋ Nuevo cliente');heads=['Cliente','Documento','Contacto','Dirección','Registrado','Acciones'];
- rows=db.clients.filter(c=>matches(c.name,c.doc,c.email)).map(c=>[esc(c.name),esc(c.doc),esc(c.email)+'<small>'+esc(c.phone)+'</small>',esc(c.address),c.date,btn('client','Editar',c.id)+btn('deleteClient','Eliminar',c.id)]);
+ tools=search('Buscar nombre, teléfono, documento o correo')+btn('client','＋ Nuevo cliente');heads=['Cliente','Documento','Contacto','Dirección','Registrado','Acciones'];
+ rows=db.clients.filter(c=>matches(c.name,c.doc,c.email,c.phone)).map(c=>[esc(c.name),esc(c.doc),esc(c.email)+'<small>'+esc(c.phone)+'</small>',esc(c.address),c.date,btn('client','Editar',c.id)+btn('deleteClient','Eliminar',c.id)]);
  }else if(page==='productos'){
  tools=search('Buscar producto o código')+'<select id="filter" aria-label="Categoría">'+select(['Todas las categorías',...new Set(db.products.map(p=>p.category))],filter)+'</select>'+btn('product','＋ Nuevo producto');heads=['Producto','Categoría','Precio (DOP)','Existencia','Estado de stock','Acciones'];
  rows=db.products.filter(p=>matches(p.name,p.id)&&(!filter||filter==='Todas las categorías'||p.category===filter)).map(p=>[esc(p.name)+'<small>'+p.id+'</small>',esc(p.category),money(p.price),p.stock,badge(p.stock<=4?'Stock bajo':'Disponible'),btn('product','Editar / Stock',p.id)+btn('deleteProduct','Eliminar',p.id)]);
  }else if(page==='pedidos'){
- tools='IVA aplicado: '+esc(db.company.tax)+'%'+btn('order','＋ Nuevo pedido');heads=['Pedido','Cliente','Ítems','Fecha','Estado','Total','Acciones'];
- rows=db.orders.map(o=>[o.id,esc(o.client),o.qty,o.date,badge(o.invoice?'Facturado':'Pendiente'),money(o.total/100),o.invoice?'':btn('invoice','Facturar',o.id)]);
+ tools=search('Buscar por pedido o cliente')+'IVA aplicado: '+esc(db.company.tax)+'%'+btn('order','＋ Nuevo pedido');heads=['Pedido','Cliente','Ítems','Fecha','Estado','Total','Acciones'];
+ rows=db.orders.filter(o=>matches(o.id,o.client)).map(o=>[o.id,esc(o.client),o.qty,o.date,badge(o.invoice?'Facturado':'Pendiente'),money(o.total/100),o.invoice?'':btn('invoice','Facturar',o.id)]);
  }else if(page==='facturas'){
  tools='Las facturas se generan desde un pedido.'+'<select id="filter" aria-label="Estado">'+select(['Todas','Pendiente','Parcial','Pagada'],filter)+'</select>';heads=['Factura','Cliente','Fecha','Total','Pagado','Saldo','Estado','Acciones'];
  rows=db.orders.filter(o=>o.invoice&&(!filter||filter==='Todas'||status(o)===filter)).map(o=>[o.invoice,esc(o.client),o.issued,money(o.total/100),money(paid(o)/100),money(balance(o)/100),badge(status(o)),btn('view','Ver',o.id)]);
@@ -61,7 +142,11 @@ function listing(){
  tools='Registra cobros contra facturas pendientes o parciales.'+btn('payment','＋ Registrar pago');heads=['Pago','Factura','Cliente','Método','Referencia','Fecha','Monto','Acciones'];
  rows=db.payments.map(p=>[p.id,p.invoice,esc(db.orders.find(o=>o.invoice===p.invoice).client),badge(p.method),esc(p.ref),p.date,money(p.cents/100),btn('deletePayment','Eliminar',p.id)]);
  }
- return '<div class="toolbar">'+tools+'</div>'+table(heads,rows);
+ const manualTitle={clientes:'Clientes del directorio manual',pedidos:'Pedidos creados desde administración'}[page];
+ const records=manualTitle
+  ? '<div style="display:grid;gap:16px">'+storeRecords(page==='clientes',matches)+card(manualTitle,table(heads,rows))+'</div>'
+  : table(heads,rows);
+ return '<div class="toolbar">'+tools+'</div>'+records;
 }
 function render(){
  $('nav').innerHTML=Object.entries(pages).map(([id,name],i)=>'<a class="'+(page===id?'active':'')+'" href="#'+id+'"><span aria-hidden="true">'+icons[i]+'</span>'+name+'</a>').join('');
@@ -82,7 +167,12 @@ $('#cancel').onclick=()=>$('dialog').close();
 $('#content').onclick=e=>{
  const b=e.target.closest('[data-action]');if(!b)return;
  const {action,id}=b.dataset;
- if(action==='client'){
+ if(action==='refreshStoreRecords'){
+  void refreshStoreRecords();
+ }else if(action==='viewStoreOrder'){
+  const order=storeData.orders.rows.find(entry=>entry.id===id);
+  if(order) viewStoreOrder(order);
+ }else if(action==='client'){
  const c=db.clients.find(x=>x.id===id)||{};
  modal(id?'Editar cliente':'Nuevo cliente',field('name','Nombre',c.name)+field('doc','Documento',c.doc,'text','')+field('email','Correo',c.email,'email','')+field('phone','Teléfono',c.phone,'tel','')+field('address','Dirección',c.address,'text',''),v=>{if(!id)db.clients.push(c);Object.assign(c,v,{id:id||next(db.clients.filter(x=>x!==c),'CLI'),date:c.date||today()})});
  }else if(action==='product'){
@@ -119,7 +209,9 @@ async function initializeAdmin(){
   const {data,error}=await client.from('administracion').select('datos,version').eq('id',1).single();
   if(error)throw error;
   db=data.datos;version=data.version;
+  adminClient=client;
   $('#login').hidden=true;$('#shell').hidden=false;route();
+  void refreshStoreRecords();
   client.auth.onAuthStateChange(event=>{
    if(event==='SIGNED_OUT')location.replace('index.html#login');
   });
