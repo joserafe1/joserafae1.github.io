@@ -165,16 +165,19 @@ header#inicio { margin-top: 0; }
 
 /* ---------- Product Cards ---------- */
 .product-card {
-  border: none;
+  border: 1px solid var(--gray-100);
   border-radius: 0;
-  background-color: var(--bg-dark);
-  color: var(--white);
+  background-color: var(--white);
+  color: var(--bg-black);
   position: relative;
   overflow: hidden;
   transition: transform 0.35s ease, box-shadow 0.35s ease;
 }
 .product-card:hover {
   transform: translateY(-8px);
+  box-shadow: 0 18px 40px rgba(0,0,0,0.15);
+}
+body.dark-mode .product-card:hover {
   box-shadow: 0 18px 40px rgba(0,0,0,0.45);
 }
 .card-tag {
@@ -204,7 +207,7 @@ header#inicio { margin-top: 0; }
   letter-spacing: 0.02em;
 }
 .product-card .card-text {
-  color: var(--gray-400);
+  color: var(--gray-700);
   font-size: 0.9rem;
   line-height: 1.6;
   min-height: 66px;
@@ -216,6 +219,14 @@ header#inicio { margin-top: 0; }
   text-transform: uppercase;
 }
 .product-card .btn:hover { letter-spacing: 0.12em; }
+body:not(.dark-mode) .product-card .btn-dark {
+  background-color: var(--white);
+  border-color: var(--bg-black);
+  color: var(--bg-black);
+}
+body:not(.dark-mode) .product-card .btn-dark:is(:hover, :focus-visible) {
+  background-color: var(--gray-100);
+}
 
 /* ---------- Buttons (general) ---------- */
 .btn { border-radius: 0; }
@@ -465,7 +476,7 @@ a:focus-visible, button:focus-visible {
 .product-price {
   font-family: var(--font-mono);
   font-weight: 500;
-  color: var(--gray-100);
+  color: inherit;
   font-size: 0.95rem;
 }
 
