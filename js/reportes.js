@@ -12,71 +12,21 @@ export const reportFilters = {
 };
 
 export const minimumStock = product => product.minStock ?? 4;
-const stockState = (quantity, minimum) => quantity === null ? 'Sin control de stock' :
+const stockState = (quantity, minimum) =>
   quantity === 0 ? 'Agotado' : quantity <= minimum ? 'Existencia baja' : 'Disponible';
 
-const inventoryName = name => String(name ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('es');
-function inventoryKey(row) {
-  const category = inventoryName(row.category);
-  return JSON.stringify([category === 'colección principal' ? 'camisetas' : category, inventoryName(row.name)]);
-}
-
-function inventoryRows(products, catalog) {
-  const manual = products.map(product => ({
+function inventoryReport(products, filters) {
+  const rows = products.map(product => ({
     code: product.sku || product.id, name: product.name, category: product.category,
-    stock: Number(product.stock), minimum: minimumStock(product),
+    stock: Number(product.stock), state: stockState(Number(product.stock), minimumStock(product)),
   }));
-  const online = catalog.map(product => ({
-    code: product.sku, name: product.nombre,
-    category: product.sku.startsWith('img/camisetas/') ? 'Camisetas' :
-      product.sku.startsWith('img/pantalones/') ? 'Pantalones' : 'Colección principal',
-    stock: null,
-  }));
-  const linkedRows = new Set();
-  const linkedCodes = new Set();
-  const catalogCodes = new Set(online.map(row => row.code));
-  const catalogCounts = new Map();
-  const manualMatches = new Map();
-  for (const row of online) {
-    const key = inventoryKey(row);
-    catalogCounts.set(key, (catalogCounts.get(key) ?? 0) + 1);
-  }
-  // El SKU tiene prioridad. Los registros antiguos se enlazan solo si la coincidencia es única.
-  for (const row of manual) {
-    const key = inventoryKey(row);
-    manualMatches.set(key, manualMatches.has(key) ? null : row);
-    if (catalogCodes.has(row.code)) {
-      linkedRows.add(row);
-      linkedCodes.add(row.code);
-    }
-  }
-  for (const entry of online) {
-    if (linkedCodes.has(entry.code) || !inventoryName(entry.name)) continue;
-    const key = inventoryKey(entry);
-    const row = manualMatches.get(key);
-    if (!row || catalogCounts.get(key) !== 1 || linkedRows.has(row)) continue;
-    row.catalogCode = entry.code;
-    linkedRows.add(row);
-    linkedCodes.add(entry.code);
-  }
-  return [...manual, ...online.filter(row => !linkedCodes.has(row.code))]
-    .map(row => ({ ...row, state: stockState(row.stock, row.minimum) }));
-}
-
-function inventoryReport(db, catalog, filters) {
-  const rows = inventoryRows(db.products, catalog);
   const term = filters.search.toLocaleLowerCase('es').trim();
   const visible = rows.filter(row =>
     (!filters.category || row.category === filters.category) &&
     (!filters.stock || row.state === filters.stock) &&
-    (!term || [row.name, row.code, row.category, row.catalogCode ?? ''].some(value => String(value).toLocaleLowerCase('es').includes(term))));
+    (!term || [row.name, row.code, row.category].some(value => String(value).toLocaleLowerCase('es').includes(term))));
   const direction = filters.direction === 'desc' ? -1 : 1;
-  visible.sort((a, b) => {
-    if (filters.sort === 'stock' && (a.stock === null || b.stock === null)) {
-      return Number(a.stock === null) - Number(b.stock === null);
-    }
-    return direction * (filters.sort === 'stock' ? a.stock - b.stock : compare(a[filters.sort], b[filters.sort]));
-  });
+  visible.sort((a, b) => direction * (filters.sort === 'stock' ? a.stock - b.stock : compare(a[filters.sort], b[filters.sort])));
   return { rows: visible, categories: [...new Set(rows.map(row => row.category))].sort(compare) };
 }
 
@@ -147,15 +97,15 @@ const headings = {
   orders: ['Pedido', 'Fecha', 'Origen', 'Unidades', 'Estado del pago', 'Total (DOP)'],
 };
 
-function inventoryView(db, catalog, filters, ui) {
+function inventoryView(db, filters, ui) {
   const { esc, table } = ui;
-  const { rows, categories } = inventoryReport(db, catalog, filters);
+  const { rows, categories } = inventoryReport(db.products, filters);
   const filtersHtml = input('Buscar producto', 'search', 'search', filters.search, esc) +
     dropdown('Categoría', 'category', [['', 'Todas'], ...categories.map(category => [category, category])], filters.category, esc) +
-    dropdown('Existencia', 'stock', [['', 'Todos'], ...['Disponible', 'Existencia baja', 'Agotado', 'Sin control de stock'].map(state => [state, state])], filters.stock, esc) +
+    dropdown('Existencia', 'stock', [['', 'Todos'], ...['Disponible', 'Existencia baja', 'Agotado'].map(state => [state, state])], filters.stock, esc) +
     dropdown('Ordenar por', 'sort', [['name', 'Nombre'], ['code', 'Código'], ['category', 'Categoría'], ['stock', 'Cantidad']], filters.sort, esc) +
     dropdown('Orden', 'direction', [['asc', 'Ascendente'], ['desc', 'Descendente']], filters.direction, esc);
-  const values = rows.map(row => [row.code, row.name, row.category, row.stock ?? '—', row.state]);
+  const values = rows.map(row => [row.code, row.name, row.category, row.stock, row.state]);
   const display = values.map(([code, name, category, stock, state]) => [
     esc(code), esc(name), esc(category), esc(stock),
     `<span class="badge" data-stock="${state === 'Agotado' ? 'out' : state === 'Existencia baja' ? 'low' : 'other'}">${esc(state)}</span>`,
@@ -165,10 +115,9 @@ function inventoryView(db, catalog, filters, ui) {
     title: 'Reporte de inventario',
     period: 'Al ' + displayDate(dayFormat.format(new Date())),
     body: `<div class="report-metrics">${metric('Productos', rows.length)}
-      ${metric('Unidades en inventario', sum(rows, row => row.stock ?? 0))}
+      ${metric('Unidades en inventario', sum(rows, row => row.stock))}
       ${metric('Existencia baja', rows.filter(row => row.state === 'Existencia baja').length)}
       ${metric('Agotados', rows.filter(row => row.state === 'Agotado').length)}</div>
-      <p>Los productos con existencias iguales o inferiores a su stock mínimo aparecen con existencia baja. «Sin control de stock» indica productos del catálogo web sin una cantidad registrada en inventario.</p>
       ${table(headings.inventory, display)}`,
     csv: [headings.inventory, ...values],
   };
@@ -206,8 +155,9 @@ function salesView(db, online, filters, ui) {
 }
 
 export function renderReport(type, db, source, filters, ui) {
-  const { rows, state } = source;
-  const report = type === 'inventory' ? inventoryView(db, rows, filters, ui) : salesView(db, rows, filters, ui);
+  const inventory = type === 'inventory';
+  const state = inventory ? 'ready' : source.state;
+  const report = inventory ? inventoryView(db, filters, ui) : salesView(db, source.rows, filters, ui);
   const warning = state === 'ready' ? '' : state === 'error' ?
     'No se pudo actualizar la fuente de la tienda. El reporte puede estar incompleto.' : 'Cargando datos de la tienda…';
   const csv = report.csv && [[report.title], [report.period], ['Generado', displayDate(dayFormat.format(new Date()))],
@@ -219,7 +169,8 @@ export function renderReport(type, db, source, filters, ui) {
       ${report.filtersHtml}<button type="submit">Aplicar filtros</button>
     </form>
     <div class="toolbar report-controls report-actions">
-      <button type="button" data-action="refreshStoreRecords"${state === 'loading' || state === 'refreshing' ? ' disabled' : ''}>Actualizar datos de la tienda</button>
+      ${inventory ? '<button type="button" data-action="refreshInventory">Actualizar inventario</button>' :
+        `<button type="button" data-action="refreshStoreRecords"${state === 'loading' || state === 'refreshing' ? ' disabled' : ''}>Actualizar datos de la tienda</button>`}
       <button type="button" data-action="exportReport"${buttons}>Descargar CSV</button>
       <button type="button" data-action="printReport"${buttons}>Imprimir / Guardar PDF</button>
     </div>

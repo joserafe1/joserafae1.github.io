@@ -1,6 +1,6 @@
 import { backend } from './backend.js';
 import { current, logout } from './cuentas.js';
-import { reportFilters, renderReport, downloadReportCsv, minimumStock } from './reportes.js';
+import { reportFilters, renderReport, downloadReportCsv, minimumStock } from './reportes.js?v=inventario-2';
 import { invoiceView, receiptView, webInvoice, missingSalesSchema, invoiceDay, printInvoices, date as documentDate, money as documentMoney } from './documentos-venta.js';
 import { manualInvoice, manualReceipt, clientDirectory, renderDirectory } from './admin-ventas.js';
 'use strict';
@@ -19,7 +19,6 @@ let invoiceDates={from:'',to:''};
 const storeData = {
  clients: { rows: [], state: 'loading' },
  orders: { rows: [], state: 'loading' },
- catalog: { rows: [], state: 'loading' },
 };
 $('#logout').onclick=async()=>{
  try{await logout();location.replace('index.html#login')}
@@ -109,7 +108,6 @@ async function refreshStoreRecords(){
  const sources=[
   [storeData.clients,'perfiles','id,nombre,apellido,telefono',req=>req.eq('rol','cliente').order('nombre').order('apellido')],
   [storeData.orders,'pedidos_cliente','id,usuario_id,created_at,items,total,direccion,emisor_factura,pagos_tienda(id,fecha,monto,metodo,referencia,saldo)',req=>req.order('created_at',{ascending:false})],
-  [storeData.catalog,'catalogo','sku,nombre',req=>req.eq('activo',true),'sku'],
  ];
  for(const [target] of sources) target.state='refreshing';
  render();
@@ -269,8 +267,7 @@ function reports(){
  const tabs='<div class="report-tabs report-controls" role="group" aria-label="Tipo de reporte">'+views.map(([id,label])=>
   '<button type="button" data-action="selectReport" data-id="'+id+'" aria-pressed="'+(reportType===id)+'">'+label+'</button>').join('')+'</div>';
  if(reportType==='invoices') return tabs+issuedInvoicesReport();
- const source=reportType==='inventory'?storeData.catalog:storeData.orders;
- const report=renderReport(reportType,db,source,reportFilters,{esc,table,money});
+ const report=renderReport(reportType,db,storeData.orders,reportFilters,{esc,table,money});
  reportCsv=report.csv;
  return tabs+report.html;
 }
@@ -392,6 +389,8 @@ function salesAction(e){
   if(reportCsv) downloadReportCsv(reportCsv,'NO-NAME-'+(reportType==='inventory'?'inventario':'ventas-y-pedidos')+'-'+today()+'.csv');
  }else if(action==='refreshStoreRecords'){
   void refreshStoreRecords();
+ }else if(action==='refreshInventory'){
+  location.reload();
  }else if(action==='viewStoreOrder'){
   const order=storeData.orders.rows.find(entry=>entry.id===id);
   if(order) viewStoreOrder(order);
