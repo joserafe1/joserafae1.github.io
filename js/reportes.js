@@ -15,19 +15,52 @@ export const minimumStock = product => product.minStock ?? 4;
 const stockState = (quantity, minimum) => quantity === null ? 'Sin control de stock' :
   quantity === 0 ? 'Agotado' : quantity <= minimum ? 'Existencia baja' : 'Disponible';
 
+const inventoryName = name => String(name ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('es');
+function inventoryKey(row) {
+  const category = inventoryName(row.category);
+  return JSON.stringify([category === 'colección principal' ? 'camisetas' : category, inventoryName(row.name)]);
+}
+
 function inventoryRows(products, catalog) {
   const manual = products.map(product => ({
     code: product.sku || product.id, name: product.name, category: product.category,
     stock: Number(product.stock), minimum: minimumStock(product),
   }));
-  const trackedCodes = new Set(manual.map(row => row.code));
-  const online = catalog.filter(product => !trackedCodes.has(product.sku)).map(product => ({
+  const online = catalog.map(product => ({
     code: product.sku, name: product.nombre,
     category: product.sku.startsWith('img/camisetas/') ? 'Camisetas' :
       product.sku.startsWith('img/pantalones/') ? 'Pantalones' : 'Colección principal',
     stock: null,
   }));
-  return [...manual, ...online].map(row => ({ ...row, state: stockState(row.stock, row.minimum) }));
+  const linkedRows = new Set();
+  const linkedCodes = new Set();
+  const catalogCodes = new Set(online.map(row => row.code));
+  const catalogCounts = new Map();
+  const manualMatches = new Map();
+  for (const row of online) {
+    const key = inventoryKey(row);
+    catalogCounts.set(key, (catalogCounts.get(key) ?? 0) + 1);
+  }
+  // El SKU tiene prioridad. Los registros antiguos se enlazan solo si la coincidencia es única.
+  for (const row of manual) {
+    const key = inventoryKey(row);
+    manualMatches.set(key, manualMatches.has(key) ? null : row);
+    if (catalogCodes.has(row.code)) {
+      linkedRows.add(row);
+      linkedCodes.add(row.code);
+    }
+  }
+  for (const entry of online) {
+    if (linkedCodes.has(entry.code) || !inventoryName(entry.name)) continue;
+    const key = inventoryKey(entry);
+    const row = manualMatches.get(key);
+    if (!row || catalogCounts.get(key) !== 1 || linkedRows.has(row)) continue;
+    row.catalogCode = entry.code;
+    linkedRows.add(row);
+    linkedCodes.add(entry.code);
+  }
+  return [...manual, ...online.filter(row => !linkedCodes.has(row.code))]
+    .map(row => ({ ...row, state: stockState(row.stock, row.minimum) }));
 }
 
 function inventoryReport(db, catalog, filters) {
@@ -36,7 +69,7 @@ function inventoryReport(db, catalog, filters) {
   const visible = rows.filter(row =>
     (!filters.category || row.category === filters.category) &&
     (!filters.stock || row.state === filters.stock) &&
-    (!term || [row.name, row.code, row.category].some(value => String(value).toLocaleLowerCase('es').includes(term))));
+    (!term || [row.name, row.code, row.category, row.catalogCode ?? ''].some(value => String(value).toLocaleLowerCase('es').includes(term))));
   const direction = filters.direction === 'desc' ? -1 : 1;
   visible.sort((a, b) => {
     if (filters.sort === 'stock' && (a.stock === null || b.stock === null)) {
