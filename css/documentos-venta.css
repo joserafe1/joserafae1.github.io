@@ -35,6 +35,7 @@
   body.nn-print-sales > :not(#nn-sale-print-copy), body.nn-print-sales .nn-doc-actions { display:none !important }
   body.nn-print-sales #nn-sale-print-copy { display:block }
   body.nn-print-sales .nn-sale-document { border:1px solid #777; background:white; color:#111 }
+  #nn-sale-print-copy .nn-sale-document + .nn-sale-document { break-before:page }
   body.nn-print-sales .nn-sale-document :is(th,td,small) { background:white; color:#111 }
   body.nn-print-sales .nn-doc-overflow { overflow:visible }
   body.nn-print-sales .nn-sale-document thead { display:table-header-group }

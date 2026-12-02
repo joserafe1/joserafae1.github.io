@@ -2,9 +2,20 @@ export const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
 export const money = value => Number.isFinite(Number(value)) && value != null
   ? new Intl.NumberFormat('es-DO', { style:'currency', currency:'DOP' }).format(Number(value)) : 'No registrado';
-export const date = value => value ? new Intl.DateTimeFormat('es-DO', {
-  dateStyle:'medium', timeZone:'America/Santo_Domingo',
-}).format(new Date(value.length === 10 ? value + 'T12:00:00Z' : value)) : 'No registrada';
+const invoiceTimeZone = 'America/Santo_Domingo';
+const dateLabel = new Intl.DateTimeFormat('es-DO', { dateStyle:'medium', timeZone:invoiceTimeZone });
+const dateKey = new Intl.DateTimeFormat('sv-SE', {
+  year:'numeric', month:'2-digit', day:'2-digit', timeZone:invoiceTimeZone,
+});
+const dateValue = value => new Date(value?.length === 10 ? value + 'T12:00:00Z' : value ?? NaN);
+export function date(value) {
+  const issued = dateValue(value);
+  return Number.isNaN(issued.getTime()) ? 'No registrada' : dateLabel.format(issued);
+}
+export function invoiceDay(value) {
+  const issued = dateValue(value);
+  return Number.isNaN(issued.getTime()) ? '' : dateKey.format(issued);
+}
 export const person = address => [address?.firstName, address?.lastName].filter(Boolean).join(' ');
 export const invoiceNumber = id => 'FAC-WEB-' + id.replaceAll('-', '').toUpperCase();
 export const lineSubtotal = item => Math.round(Number(item.price) * 100) * Number(item.qty) / 100;
@@ -97,15 +108,27 @@ document.addEventListener('click', event => {
 });
 
 let printCopy;
+function showPrintCopy(content) {
+  printCopy = document.createElement('div');
+  printCopy.id = 'nn-sale-print-copy';
+  printCopy.append(content);
+  document.body.append(printCopy);
+  document.body.classList.add('nn-print-sales');
+}
+
+export function printInvoices(invoices) {
+  if (!invoices.length || printCopy) return;
+  const batch = document.createElement('template');
+  batch.innerHTML = invoices.map(invoiceView).join('');
+  showPrintCopy(batch.content);
+  window.print();
+}
+
 window.addEventListener('beforeprint', () => {
   if (printCopy) return;
   const documentView = document.querySelector('.nn-doc-dialog[open] .nn-sale-document, #customerContent .nn-sale-document');
   if (!documentView) return;
-  printCopy = document.createElement('div');
-  printCopy.id = 'nn-sale-print-copy';
-  printCopy.append(documentView.cloneNode(true));
-  document.body.append(printCopy);
-  document.body.classList.add('nn-print-sales');
+  showPrintCopy(documentView.cloneNode(true));
 });
 window.addEventListener('afterprint', () => {
   printCopy?.remove();

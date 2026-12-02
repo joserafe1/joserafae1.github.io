@@ -30,6 +30,11 @@ body.dark-mode {
 .report-filter { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-bottom:16px }
 .report-filter label { margin:0; flex:1 1 135px }
 .report-filter input, .report-filter select { width:100% }
+.invoice-toolbar { justify-content:flex-start }
+.invoice-toolbar button { margin-left:0 }
+.invoice-toolbar button:last-child { margin-left:auto }
+#invoiceFilterError { flex-basis:100%; margin:0; color:#a52832 }
+.dark-mode #invoiceFilterError { color:#ffaba2 }
 .report-actions { justify-content:flex-start }
 .report-actions button { margin-left:0 }
 .report-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; border-bottom:1px solid #8797ad66; margin-bottom:16px }

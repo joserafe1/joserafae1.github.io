@@ -1,7 +1,7 @@
 import { backend } from './backend.js';
 import { current, logout } from './cuentas.js';
 import { reportFilters, renderReport, downloadReportCsv } from './reportes.js';
-import { invoiceView, receiptView, webInvoice, missingSalesSchema, date as documentDate, money as documentMoney } from './documentos-venta.js';
+import { invoiceView, receiptView, webInvoice, missingSalesSchema, invoiceDay, printInvoices, date as documentDate, money as documentMoney } from './documentos-venta.js';
 import { manualInvoice, manualReceipt, clientDirectory, renderDirectory } from './admin-ventas.js';
 'use strict';
 const $=s=>document.querySelector(s);
@@ -15,6 +15,7 @@ let db,version,page,query='',filter='';
 let adminClient;
 let verification=[], directoryCsv, webPaymentsEnabled=false;
 let reportType='inventory', reportCsv;
+let invoiceDates={from:'',to:''};
 const storeData = {
  clients: { rows: [], state: 'loading' },
  orders: { rows: [], state: 'loading' },
@@ -163,17 +164,42 @@ function openSalesDocument(title,html){
  modal(title,html);
  dlg.classList.add('nn-doc-dialog');
 }
-function invoiceRows(){
+function filteredInvoices(){
  const manual=db.orders.filter(order=>order.invoice).map(order=>({
   ...manualInvoice(order,db), action:btn('view','Ver factura',order.id),
  }));
  const web=storeData.orders.rows.map(order=>({
   ...webInvoice(order,storeCustomer(order)), action:btn('webInvoice','Ver factura',order.id),
  }));
- return [...web,...manual].sort((a,b)=>String(b.issued).localeCompare(String(a.issued)))
-  .filter(invoice=>!filter||filter==='Todas'||invoice.status===filter)
-  .map(invoice=>[esc(invoice.number),esc(invoice.customer),documentDate(invoice.issued),documentMoney(invoice.total),
-   documentMoney(invoice.paid),documentMoney(invoice.due),badge(invoice.status),invoice.action]);
+ return [...web,...manual].filter(invoice=>{
+  if(filter&&filter!=='Todas'&&invoice.status!==filter) return false;
+  if(!invoiceDates.from&&!invoiceDates.to) return true;
+  const day=invoiceDay(invoice.issued);
+  return day&&(!invoiceDates.from||day>=invoiceDates.from)&&(!invoiceDates.to||day<=invoiceDates.to);
+ }).sort((a,b)=>String(b.issued).localeCompare(String(a.issued)));
+}
+function issuedInvoicesReport(){
+ const invoices=filteredInvoices();
+ const {state}=storeData.orders;
+ const loading=state==='loading'||state==='refreshing';
+ const rows=invoices.map(invoice=>[esc(invoice.number),esc(invoice.customer),documentDate(invoice.issued),documentMoney(invoice.total),
+  documentMoney(invoice.paid),documentMoney(invoice.due),badge(invoice.status),invoice.action]);
+ return `<form id="invoiceFilters" class="card report-filter report-controls" aria-label="Filtrar facturas por fecha">
+   ${field('from','Desde',invoiceDates.from,'date','')}
+   ${field('to','Hasta',invoiceDates.to,'date','')}
+   <button type="submit">Aplicar filtros</button>
+   <p id="invoiceFilterError" role="alert" hidden></p>
+  </form>
+  <div class="toolbar invoice-toolbar">
+   <span>Facturas de tienda y administración</span>
+   <select id="filter" aria-label="Estado">${select(['Todas','Pendiente','Parcial','Pagada','Sin registro de pago'],filter)}</select>
+   <button type="button" data-action="printInvoices"${state!=='ready'||!invoices.length?' disabled':''}>Imprimir facturas filtradas</button>
+   <button type="button" data-action="refreshStoreRecords"${loading?' disabled':''}>Actualizar</button>
+  </div>
+  ${loading?'<p role="status">Cargando facturas de la tienda.</p>':state==='error'?'<p role="alert">No se pudo cargar el historial completo. Pulsa «Actualizar» para reintentar.</p>':''}
+  <section id="invoiceResults" aria-label="Facturas emitidas" tabindex="-1">
+   ${table(['Factura','Cliente','Fecha','Total','Pagado','Saldo','Estado','Acciones'],rows)}
+  </section>`;
 }
 function directoryReport(){
  const directory=clientDirectory(db,storeData.clients.rows,storeData.orders.rows,verification,filter,query);
@@ -216,7 +242,7 @@ function reports(){
  const views=[['inventory','Inventario'],['sales','Ventas y pedidos'],['invoices','Facturas emitidas']];
  const tabs='<div class="report-tabs report-controls" role="group" aria-label="Tipo de reporte">'+views.map(([id,label])=>
   '<button type="button" data-action="selectReport" data-id="'+id+'" aria-pressed="'+(reportType===id)+'">'+label+'</button>').join('')+'</div>';
- if(reportType==='invoices') return tabs+listing();
+ if(reportType==='invoices') return tabs+issuedInvoicesReport();
  const source=reportType==='inventory'?storeData.catalog:storeData.orders;
  const report=renderReport(reportType,db,source,reportFilters,{esc,table,money});
  reportCsv=report.csv;
@@ -236,9 +262,6 @@ function listing(){
  }else if(page==='pedidos'){
  tools=search('Buscar por pedido o cliente')+'IVA aplicado: '+esc(db.company.tax)+'%'+btn('order','＋ Nuevo pedido');heads=['Pedido','Cliente','Ítems','Fecha','Estado','Total','Acciones'];
  rows=db.orders.filter(o=>matches(o.id,o.client)).map(o=>[o.id,esc(o.client),o.qty,o.date,badge(o.invoice?'Facturado':'Pendiente'),money(o.total/100),o.invoice?'':btn('invoice','Facturar',o.id)]);
- }else if(page==='reportes'){
- tools='<span>Facturas de tienda y administración</span><select id="filter" aria-label="Estado">'+select(['Todas','Pendiente','Parcial','Pagada','Sin registro de pago'],filter)+'</select>'+btn('refreshStoreRecords','Actualizar');heads=['Factura','Cliente','Fecha','Total','Pagado','Saldo','Estado','Acciones'];
- rows=invoiceRows();
  }else{
  tools='Registra cobros contra facturas pendientes o parciales.'+btn('payment','＋ Registrar pago');heads=['Pago','Factura','Cliente','Método','Referencia','Fecha','Monto','Acciones'];
  rows=db.payments.map(p=>[p.id,p.invoice,esc(db.orders.find(o=>o.invoice===p.invoice)?.client),badge(p.method),esc(p.ref),esc(p.date),money(p.cents/100),btn('receipt','Ver comprobante',p.id)+btn('deletePayment','Eliminar',p.id)]);
@@ -253,7 +276,6 @@ function listing(){
   return tools+directoryReport()+'<section class="report-controls"><h2>Gestionar clientes manuales</h2>'+records+'</section>';
  }
  if(page==='pedidos') records='<div style="display:grid;gap:16px">'+storeRecords(false,matches)+card('Pedidos creados desde administración',records)+'</div>';
- if(page==='reportes'&&storeData.orders.state!=='ready') records='<p role="status">El historial de facturas de la tienda todavía no está disponible.</p>'+records;
  if(page==='pagos') records='<div class="toolbar">'+btn('webPayment','Registrar pago de tienda')+btn('refreshStoreRecords','Actualizar')+'</div>'+records;
  return '<div class="toolbar">'+tools+'</div>'+records;
 }
@@ -267,6 +289,30 @@ function render(){
   render();
   $('#reportDocument').focus();
  };
+ const invoiceForm=$('#invoiceFilters');
+ if(invoiceForm){
+  const printButton=$('[data-action="printInvoices"]');
+  const canPrint=!printButton.disabled;
+  invoiceForm.oninput=()=>{
+   const dates=new FormData(invoiceForm);
+   printButton.disabled=!canPrint||dates.get('from')!==invoiceDates.from||dates.get('to')!==invoiceDates.to;
+   $('#invoiceFilterError').hidden=true;
+  };
+  invoiceForm.onsubmit=event=>{
+   event.preventDefault();
+   const {from,to}=Object.fromEntries(new FormData(invoiceForm));
+   if(from&&to&&from>to){
+    const error=$('#invoiceFilterError');
+    error.textContent='La fecha «Hasta» debe ser igual o posterior a «Desde».';
+    error.hidden=false;
+    invoiceForm.elements.to.focus();
+    return;
+   }
+   invoiceDates={from,to};
+   render();
+   $('#invoiceResults').focus();
+  };
+ }
  if($('#search'))$('#search').oninput=e=>{query=e.target.value;const pos=e.target.selectionStart;render();$('#search').focus();$('#search').setSelectionRange(pos,pos)};
  if($('#filter'))$('#filter').onchange=e=>{filter=e.target.value;render()};
  if($('#company'))$('#company').onsubmit=async e=>{e.preventDefault();await change(()=>db.company=Object.fromEntries(new FormData(e.target)));alert('Configuración guardada.')};
@@ -310,6 +356,8 @@ function salesAction(e){
   $('#content [aria-pressed="true"]').focus();
  }else if(action==='printReport'){
   window.print();
+ }else if(action==='printInvoices'){
+  if(!b.disabled&&storeData.orders.state==='ready') printInvoices(filteredInvoices());
  }else if(action==='exportReport'){
   if(reportCsv) downloadReportCsv(reportCsv,'NO-NAME-'+(reportType==='inventory'?'inventario':'ventas-y-pedidos')+'-'+today()+'.csv');
  }else if(action==='refreshStoreRecords'){
