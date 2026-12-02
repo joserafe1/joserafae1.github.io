@@ -11,13 +11,14 @@ export const reportFilters = {
   category: '', stock: '', search: '', sort: 'name', direction: 'asc', from: '', to: '',
 };
 
-const stockState = quantity => quantity === null ? 'Sin control de stock' :
-  quantity === 0 ? 'Agotado' : quantity <= 4 ? 'Existencia baja' : 'Disponible';
+export const minimumStock = product => product.minStock ?? 4;
+const stockState = (quantity, minimum) => quantity === null ? 'Sin control de stock' :
+  quantity === 0 ? 'Agotado' : quantity <= minimum ? 'Existencia baja' : 'Disponible';
 
 function inventoryRows(products, catalog) {
   const manual = products.map(product => ({
     code: product.sku || product.id, name: product.name, category: product.category,
-    stock: Number(product.stock),
+    stock: Number(product.stock), minimum: minimumStock(product),
   }));
   const trackedCodes = new Set(manual.map(row => row.code));
   const online = catalog.filter(product => !trackedCodes.has(product.sku)).map(product => ({
@@ -26,7 +27,7 @@ function inventoryRows(products, catalog) {
       product.sku.startsWith('img/pantalones/') ? 'Pantalones' : 'Colección principal',
     stock: null,
   }));
-  return [...manual, ...online].map(row => ({ ...row, state: stockState(row.stock) }));
+  return [...manual, ...online].map(row => ({ ...row, state: stockState(row.stock, row.minimum) }));
 }
 
 function inventoryReport(db, catalog, filters) {
@@ -134,7 +135,7 @@ function inventoryView(db, catalog, filters, ui) {
       ${metric('Unidades en inventario', sum(rows, row => row.stock ?? 0))}
       ${metric('Existencia baja', rows.filter(row => row.state === 'Existencia baja').length)}
       ${metric('Agotados', rows.filter(row => row.state === 'Agotado').length)}</div>
-      <p>Existencia baja: entre 1 y 4 unidades. «Sin control de stock» indica productos del catálogo web sin una cantidad registrada en inventario.</p>
+      <p>Los productos con existencias iguales o inferiores a su stock mínimo aparecen con existencia baja. «Sin control de stock» indica productos del catálogo web sin una cantidad registrada en inventario.</p>
       ${table(headings.inventory, display)}`,
     csv: [headings.inventory, ...values],
   };

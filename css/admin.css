@@ -27,6 +27,14 @@ body.dark-mode {
 .report-tabs button { background:transparent; color:inherit; border:1px solid #8899af }
 .report-tabs button[aria-pressed="true"] { background:#111a31; color:white; border-color:#111a31 }
 .dark-mode .report-tabs button[aria-pressed="true"] { background:#dce6f5; color:#10182c }
+.product-editor { width:min(610px, 95vw) }
+.product-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:16px }
+.product-category { grid-column:1 / -1 }
+.product-editor footer { justify-content:flex-start; flex-wrap:wrap }
+.product-editor #save { order:-1 }
+.product-editor #cancel { order:1 }
+.product-editor #clearEditor { background:transparent; color:inherit; border:1px solid #8899af }
+@media(max-width:450px) { .product-fields { grid-template-columns:minmax(0,1fr) } }
 .report-filter { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-bottom:16px }
 .report-filter label { margin:0; flex:1 1 135px }
 .report-filter input, .report-filter select { width:100% }

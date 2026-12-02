@@ -1,6 +1,6 @@
 import { backend } from './backend.js';
 import { current, logout } from './cuentas.js';
-import { reportFilters, renderReport, downloadReportCsv } from './reportes.js';
+import { reportFilters, renderReport, downloadReportCsv, minimumStock } from './reportes.js';
 import { invoiceView, receiptView, webInvoice, missingSalesSchema, invoiceDay, printInvoices, date as documentDate, money as documentMoney } from './documentos-venta.js';
 import { manualInvoice, manualReceipt, clientDirectory, renderDirectory } from './admin-ventas.js';
 'use strict';
@@ -44,7 +44,7 @@ const badge=s=>'<span class="badge">'+esc(s)+'</span>';
 const select=(items,selected)=>items.map(x=>'<option '+(x===selected?'selected':'')+'>'+esc(x)+'</option>').join('');
 const card=(title,body)=>'<article class="card"><h2>'+title+'</h2>'+body+'</article>';
 function dashboard(){
- const invoices=db.orders.filter(o=>o.invoice),low=db.products.filter(p=>p.stock<=4),months=[];
+ const invoices=db.orders.filter(o=>o.invoice),low=db.products.filter(p=>p.stock<=minimumStock(p)),months=[];
  for(let i=5;i>=0;i--){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-i);const month=d.toLocaleDateString('sv-SE').slice(0,7);months.push([month,invoices.filter(o=>o.issued.startsWith(month)).reduce((a,o)=>a+o.total,0)])}
  const sums=['Efectivo','Tarjeta','Transferencia'].map(m=>[m,db.payments.filter(p=>p.method===m).reduce((a,p)=>a+p.cents,0)]);
  const stats=[['Ventas totales',money(invoices.reduce((a,o)=>a+o.total,0)/100),'Según facturas emitidas'],['Facturas pendientes',invoices.filter(o=>balance(o)>0).length,'Por cobrar: '+money(invoices.reduce((a,o)=>a+balance(o),0)/100)],['Alertas de stock bajo',low.length,'Productos por reponer'],['Clientes de la tienda',storeData.clients.state==='ready'?storeData.clients.rows.length:'—','Cuentas registradas en Supabase'],['Pedidos de la tienda',storeData.orders.state==='ready'?storeData.orders.rows.length:'—','Pedidos realizados en el checkout']];
@@ -56,6 +56,32 @@ function storefrontDashboard(){
   storeRecords(false,matches,{preview:true})+storeRecords(true,matches,{preview:true})+'</section>';
 }
 function field(name,label,value='',type='text',attrs='required'){return '<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>'}
+function editProduct(id){
+ const product=db.products.find(entry=>entry.id===id);
+ if(id&&!product) return;
+ const saved=product??{};
+ const required=id?'':'required';
+ modal(id?'Editar producto y existencia':'Nuevo producto',`<div class="product-fields">
+  ${field('name','Nombre del producto',saved.name)}
+  ${field('sku','SKU',saved.sku,'text',required)}
+  <div class="product-category">${field('category','Categoría',saved.category)}</div>
+  ${field('price','Precio de venta (DOP)',saved.price,'number','required min=".01" step=".01"')}
+  ${field('cost','Costo (DOP)',saved.cost,'number',`${required} min="0" step=".01"`)}
+  ${field('stock','Stock actual',saved.stock??0,'number','required min="0" step="1"')}
+  ${field('minStock','Stock mínimo',minimumStock(saved),'number','required min="0" step="1"')}
+ </div>`,values=>{
+  const name=values.name.trim(),sku=values.sku.trim(),category=values.category.trim();
+  if(!name||!category) throw new Error('Completa el nombre y la categoría.');
+  if(!id&&!sku) throw new Error('Introduce el SKU del producto.');
+  if(sku&&db.products.some(entry=>entry!==product&&[entry.sku,entry.id]
+   .some(code=>String(code??'').toLowerCase()===sku.toLowerCase()))) throw new Error('Ese SKU ya está en uso.');
+  const stock=Number(values.stock),minStock=Number(values.minStock);
+  if(!Number.isSafeInteger(stock)||!Number.isSafeInteger(minStock)||stock<0||minStock<0) throw new Error('Introduce cantidades de stock enteras y no negativas.');
+  const updated={name,sku,category,price:Number(values.price),cost:values.cost===''?null:Number(values.cost),stock,minStock};
+  if(product) Object.assign(product,updated);
+  else db.products.push({...updated,id:next(db.products,'PRO')});
+ },{productEditor:true,saveLabel:id?'Guardar':'Crear',clear:!id});
+}
 function choice(name,label,items){return '<label>'+label+'<select required name="'+name+'">'+items.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>'}
 function settings(){const c=db.company;return '<div class="panels">'+card('Datos de la empresa','<p>Esta información aparece en el encabezado de las facturas.</p><form id="company">'+field('name','Nombre de la empresa',c.name)+['Documento fiscal','Teléfono','Correo','Dirección'].map((l,i)=>field('info'+i,l,c['info'+i],i===2?'email':'text','')).join('')+field('tax','IVA por defecto (%)',c.tax,'number','required min="0" max="100" step=".01"')+field('note','Nota al pie de la factura',c.note,'text','')+'<button>Guardar cambios</button></form>')+card('Roles y permisos','<h3>Administrador</h3><p>Acceso a clientes, inventario, pedidos, facturación, cobros y configuración.</p><small>Los registros se guardan en la base de datos de NO NAME.</small>')+'</div>'}
 const accountName = client => [client?.nombre, client?.apellido].filter(Boolean).join(' ');
@@ -258,7 +284,7 @@ function listing(){
  rows=db.clients.filter(c=>matches(c.name,c.doc,c.email,c.phone)).map(c=>[esc(c.name),esc(c.doc),esc(c.email)+'<small>'+esc(c.phone)+'</small>',esc(c.address),c.date,btn('client','Editar',c.id)+btn('deleteClient','Eliminar',c.id)]);
  }else if(page==='productos'){
  tools=search('Buscar producto o código')+'<select id="filter" aria-label="Categoría">'+select(['Todas las categorías',...new Set(db.products.map(p=>p.category))],filter)+'</select>'+btn('product','＋ Nuevo producto');heads=['Producto','Categoría','Precio (DOP)','Existencia','Estado de stock','Acciones'];
- rows=db.products.filter(p=>matches(p.name,p.id)&&(!filter||filter==='Todas las categorías'||p.category===filter)).map(p=>[esc(p.name)+'<small>'+p.id+'</small>',esc(p.category),money(p.price),p.stock,badge(p.stock<=4?'Stock bajo':'Disponible'),btn('product','Editar / Stock',p.id)+btn('deleteProduct','Eliminar',p.id)]);
+ rows=db.products.filter(p=>matches(p.name,p.id,p.sku)&&(!filter||filter==='Todas las categorías'||p.category===filter)).map(p=>[esc(p.name)+'<small>'+esc(p.sku||p.id)+'</small>',esc(p.category),money(p.price),p.stock,badge(p.stock<=minimumStock(p)?'Stock bajo':'Disponible'),btn('product','Editar / Stock',p.id)+btn('deleteProduct','Eliminar',p.id)]);
  }else if(page==='pedidos'){
  tools=search('Buscar por pedido o cliente')+'IVA aplicado: '+esc(db.company.tax)+'%'+btn('order','＋ Nuevo pedido');heads=['Pedido','Cliente','Ítems','Fecha','Estado','Total','Acciones'];
  rows=db.orders.filter(o=>matches(o.id,o.client)).map(o=>[o.id,esc(o.client),o.qty,o.date,badge(o.invoice?'Facturado':'Pendiente'),money(o.total/100),o.invoice?'':btn('invoice','Facturar',o.id)]);
@@ -319,9 +345,13 @@ function render(){
 }
 async function change(fn){const before=structuredClone(db);try{fn();await persist();render()}catch(err){db=before;throw err}}
 
-function modal(title,html,submit,{external=false}={}){
+function modal(title,html,submit,{external=false,productEditor=false,saveLabel='Guardar',clear=false}={}){
  const dlg=$('dialog');$('#editor h2').textContent=title;$('#fields').innerHTML=html;$('#feedback').textContent='';$('#save').hidden=!submit;$('#cancel').textContent=submit?'Cancelar':'Cerrar';
  dlg.classList.remove('nn-doc-dialog');
+ dlg.classList.toggle('product-editor',productEditor);
+ $('#save').textContent=saveLabel;
+ $('#clearEditor').hidden=!clear;
+ $('#editor').onreset=()=>{$('#feedback').textContent='';$('#fields input')?.focus()};
  $('#editor').onsubmit=async e=>{e.preventDefault();if(!submit)return;const values=Object.fromEntries(new FormData(e.target));$('#save').disabled=true;
  try{
   let show;
@@ -371,8 +401,7 @@ function salesAction(e){
   +field('type','Tipo de cliente',c.type,'text','maxlength="80"')
   +'<label>Estado<select name="active"><option value="Sí">Activo</option><option value="No" '+(c.active==='No'?'selected':'')+'>Inactivo</option></select></label>',v=>{if(!id)db.clients.push(c);Object.assign(c,v,{id:id||next(db.clients.filter(x=>x!==c),'CLI'),date:c.date||today()})});
  }else if(action==='product'){
- const p=db.products.find(x=>x.id===id)||{};
- modal(id?'Editar producto y existencia':'Nuevo producto',field('name','Producto',p.name)+field('category','Categoría',p.category)+field('price','Precio (DOP)',p.price,'number','required min=".01" step=".01"')+field('stock','Existencia',p.stock??0,'number','required min="0" step="1"'),v=>{if(!id)db.products.push(p);Object.assign(p,v,{price:Number(v.price),stock:Number(v.stock),id:id||next(db.products.filter(x=>x!==p),'PRO')})});
+ editProduct(id);
  }else if(action==='order'){
  const available=db.products.filter(p=>p.stock>0);
  if(!db.clients.length||!available.length)return modal('Nuevo pedido','<p>Registra un cliente y asigna existencias a por lo menos un producto para crear un pedido.</p>');
