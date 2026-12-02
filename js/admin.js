@@ -1,18 +1,21 @@
 import { backend } from './backend.js';
 import { current, logout } from './cuentas.js';
+import { reportFilters, renderReport, downloadReportCsv } from './reportes.js';
 'use strict';
 const $=s=>document.querySelector(s);
-const pages={panel:'Panel Principal',clientes:'Clientes',productos:'Productos',pedidos:'Pedidos',facturas:'Facturas',pagos:'Pagos',configuracion:'Configuración'};
-const titles={...pages,clientes:'Gestión de Clientes',productos:'Inventario de Productos',pedidos:'Pedidos y Ventas',facturas:'Facturación',pagos:'Pagos y Cobros'};
+const pages={panel:'Panel Principal',clientes:'Clientes',productos:'Productos',pedidos:'Pedidos',reportes:'Reportes',pagos:'Pagos',configuracion:'Configuración'};
+const titles={...pages,clientes:'Gestión de Clientes',productos:'Inventario de Productos',pedidos:'Pedidos y Ventas',pagos:'Pagos y Cobros'};
 const icons=['⊞','♙','◇','🛒','▤','▭','⚙'];
 const money=n=>'RD$ '+Number(n).toLocaleString('es-DO',{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=()=>new Date().toLocaleDateString('sv-SE');
 let db,version,page,query='',filter='';
 let adminClient;
+let reportType='inventory', reportCsv;
 const storeData = {
  clients: { rows: [], state: 'loading' },
  orders: { rows: [], state: 'loading' },
+ catalog: { rows: [], state: 'loading' },
 };
 $('#logout').onclick=async()=>{
  try{await logout();location.replace('index.html#login')}
@@ -25,7 +28,7 @@ async function persist(){
  if(error)throw new Error('No se pudo guardar. Recarga el panel para recuperar los últimos cambios.');
  version=data.version;
 }
-function route(){if(!db)return;page=location.hash.slice(1);if(!Object.hasOwn(pages,page))page='panel';query='';filter='';render()}
+function route(){if(!db)return;page=location.hash.slice(1);if(page==='facturas')page='reportes';if(!Object.hasOwn(pages,page))page='panel';query='';filter='';render()}
 window.onhashchange=route;
 const next=(rows,prefix)=>prefix+'-'+String(1+Math.max(0,...rows.map(r=>Number(r.id.split('-')[1])))).padStart(4,'0');
 const paid=o=>db.payments.filter(p=>p.invoice===o.invoice).reduce((n,p)=>n+p.cents,0);
@@ -59,12 +62,12 @@ const formatDate = new Intl.DateTimeFormat('es-DO', {
 });
 const orderDate = order => formatDate.format(new Date(order.created_at));
 
-async function readStoreRecords(source, columns, orderQuery){
+async function readStoreRecords(source, columns, orderQuery, key){
  const records=[];
  const pageSize=100;
  for(let offset=0;;offset+=pageSize){
   const {data,error}=await orderQuery(adminClient.from(source).select(columns))
-   .order('id').range(offset,offset+pageSize-1);
+   .order(key).range(offset,offset+pageSize-1);
   if(error) throw error;
   records.push(...data);
   if(data.length<pageSize) return records;
@@ -76,12 +79,13 @@ async function refreshStoreRecords(){
  const sources=[
   [storeData.clients,'perfiles','id,nombre,apellido,telefono',req=>req.eq('rol','cliente').order('nombre').order('apellido')],
   [storeData.orders,'pedidos_cliente','id,usuario_id,created_at,items,total,direccion',req=>req.order('created_at',{ascending:false})],
+  [storeData.catalog,'catalogo','sku,nombre',req=>req.eq('activo',true),'sku'],
  ];
  for(const [target] of sources) target.state='refreshing';
  render();
- await Promise.all(sources.map(async ([target,source,columns,sort])=>{
+ await Promise.all(sources.map(async ([target,source,columns,sort,key='id'])=>{
   try{
-   target.rows=await readStoreRecords(source,columns,sort);
+   target.rows=await readStoreRecords(source,columns,sort,key);
    target.state='ready';
   }catch{
    target.state='error';
@@ -131,6 +135,17 @@ function viewStoreOrder(order){
   '<small>Referencia: '+esc(order.id)+'</small>');
 }
 
+function reports(){
+ const views=[['inventory','Inventario'],['sales','Ventas y pedidos'],['invoices','Facturas emitidas']];
+ const tabs='<div class="report-tabs report-controls" role="group" aria-label="Tipo de reporte">'+views.map(([id,label])=>
+  '<button type="button" data-action="selectReport" data-id="'+id+'" aria-pressed="'+(reportType===id)+'">'+label+'</button>').join('')+'</div>';
+ if(reportType==='invoices') return tabs+listing();
+ const source=reportType==='inventory'?storeData.catalog:storeData.orders;
+ const report=renderReport(reportType,db,source,reportFilters,{esc,table,money});
+ reportCsv=report.csv;
+ return tabs+report.html;
+}
+
 function listing(){
  let tools='',heads,rows;
  const search=placeholder=>'<input id="search" aria-label="Buscar" placeholder="'+placeholder+'" value="'+esc(query)+'">';
@@ -144,7 +159,7 @@ function listing(){
  }else if(page==='pedidos'){
  tools=search('Buscar por pedido o cliente')+'IVA aplicado: '+esc(db.company.tax)+'%'+btn('order','＋ Nuevo pedido');heads=['Pedido','Cliente','Ítems','Fecha','Estado','Total','Acciones'];
  rows=db.orders.filter(o=>matches(o.id,o.client)).map(o=>[o.id,esc(o.client),o.qty,o.date,badge(o.invoice?'Facturado':'Pendiente'),money(o.total/100),o.invoice?'':btn('invoice','Facturar',o.id)]);
- }else if(page==='facturas'){
+ }else if(page==='reportes'){
  tools='Las facturas se generan desde un pedido.'+'<select id="filter" aria-label="Estado">'+select(['Todas','Pendiente','Parcial','Pagada'],filter)+'</select>';heads=['Factura','Cliente','Fecha','Total','Pagado','Saldo','Estado','Acciones'];
  rows=db.orders.filter(o=>o.invoice&&(!filter||filter==='Todas'||status(o)===filter)).map(o=>[o.invoice,esc(o.client),o.issued,money(o.total/100),money(paid(o)/100),money(balance(o)/100),badge(status(o)),btn('view','Ver',o.id)]);
  }else{
@@ -158,8 +173,15 @@ function listing(){
  return '<div class="toolbar">'+tools+'</div>'+records;
 }
 function render(){
+ document.body.classList.toggle('printing-report',page==='reportes'&&reportType!=='invoices');
  $('nav').innerHTML=Object.entries(pages).map(([id,name],i)=>'<a class="'+(page===id?'active':'')+'" href="#'+id+'"><span aria-hidden="true">'+icons[i]+'</span>'+name+'</a>').join('');
- $('#title').textContent=titles[page];$('#content').innerHTML=page==='panel'?dashboard():page==='configuracion'?settings():listing();
+ $('#title').textContent=titles[page];$('#content').innerHTML=page==='panel'?dashboard():page==='configuracion'?settings():page==='reportes'?reports():listing();
+ if($('#reportFilters'))$('#reportFilters').onsubmit=event=>{
+  event.preventDefault();
+  for(const [name,value] of new FormData(event.currentTarget)) reportFilters[name]=value;
+  render();
+  $('#reportDocument').focus();
+ };
  if($('#search'))$('#search').oninput=e=>{query=e.target.value;const pos=e.target.selectionStart;render();$('#search').focus();$('#search').setSelectionRange(pos,pos)};
  if($('#filter'))$('#filter').onchange=e=>{filter=e.target.value;render()};
  if($('#company'))$('#company').onsubmit=async e=>{e.preventDefault();await change(()=>db.company=Object.fromEntries(new FormData(e.target)));alert('Configuración guardada.')};
@@ -176,7 +198,15 @@ $('#cancel').onclick=()=>$('dialog').close();
 $('#content').onclick=e=>{
  const b=e.target.closest('[data-action]');if(!b)return;
  const {action,id}=b.dataset;
- if(action==='refreshStoreRecords'){
+ if(action==='selectReport'){
+  reportType=id;
+  render();
+  $('#content [aria-pressed="true"]').focus();
+ }else if(action==='printReport'){
+  window.print();
+ }else if(action==='exportReport'){
+  if(reportCsv) downloadReportCsv(reportCsv,'NO-NAME-'+(reportType==='inventory'?'inventario':'ventas-y-pedidos')+'-'+today()+'.csv');
+ }else if(action==='refreshStoreRecords'){
   void refreshStoreRecords();
  }else if(action==='viewStoreOrder'){
   const order=storeData.orders.rows.find(entry=>entry.id===id);
@@ -194,7 +224,7 @@ $('#content').onclick=e=>{
  const p=db.products.find(x=>x.id===v.product),qty=Number(v.qty);
  if(!Number.isSafeInteger(qty)||qty<1||qty>p.stock)throw Error('La cantidad supera las existencias disponibles.');
  const subtotal=Math.round(p.price*100)*qty,tax=Number(db.company.tax);
- db.orders.push({id:next(db.orders,'PED'),client:db.clients.find(c=>c.id===v.client).name,product:p.name,qty,date:today(),subtotal,tax,total:subtotal+Math.round(subtotal*tax/100)});p.stock-=qty});
+ db.orders.push({id:next(db.orders,'PED'),client:db.clients.find(c=>c.id===v.client).name,product:p.name,productId:p.id,qty,date:today(),subtotal,tax,total:subtotal+Math.round(subtotal*tax/100)});p.stock-=qty});
  }else if(action==='invoice'){
  const o=db.orders.find(x=>x.id===id);modal('Emitir factura','<p>'+esc(o.client)+' · '+money(o.total/100)+'</p>',()=>{o.invoice=next(db.orders.filter(x=>x.invoice).map(x=>({id:x.invoice})),'FAC');o.issued=today();o.company={...db.company}});
  }else if(action==='view'){
