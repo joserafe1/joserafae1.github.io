@@ -1,4 +1,5 @@
 import { backend, authError, callbackUrl } from './backend.js';
+import { missingSalesSchema } from './documentos-venta.js';
 
 export function validatePassword(password, confirmation) {
   if (password.length < 8 || !/[a-záéíóúñ]/i.test(password) || !/[0-9]/.test(password)) {
@@ -62,8 +63,12 @@ export async function current() {
   if (!user?.email_confirmed_at) return null;
   const { data: profile, error: profileError } = await client.from('perfiles').select('*').eq('id', user.id).single();
   if (profileError) throw new Error('No se pudo cargar tu perfil. Inténtalo de nuevo.');
-  const { data: orders, error: orderError } = await client.from('pedidos_cliente')
-    .select('id,created_at,items,total,notice').eq('usuario_id', user.id).order('created_at', { ascending: false });
+  const columns = 'id,created_at,items,total,notice,direccion';
+  const readOrders = fields => client.from('pedidos_cliente')
+    .select(fields).eq('usuario_id', user.id).order('created_at', { ascending: false });
+  let result = await readOrders(columns + ',emisor_factura,pagos_tienda(id,fecha,monto,metodo,referencia,saldo)');
+  if (missingSalesSchema(result.error)) result = await readOrders(columns);
+  const { data: orders, error: orderError } = result;
   if (orderError) throw new Error('No se pudieron cargar tus pedidos.');
   return {
     id: user.id, email: user.email, name: profile.nombre, lastName: profile.apellido,
@@ -95,7 +100,13 @@ export async function placeOrder(items, delivery, requestId) {
     direccion: delivery,
   });
   if (error) throw new Error('No se pudo guardar el pedido. Revisa tu sesión y los productos e inténtalo de nuevo.');
-  return data;
+  try {
+    const { data: order } = await client.from('pedidos_cliente')
+      .select('id,created_at,items,total,direccion').eq('id', data).maybeSingle();
+    return { id:data, order };
+  } catch {
+    return { id:data, order:null };
+  }
 }
 
 export async function recover(email) {

@@ -1,4 +1,5 @@
 import { renderCustomerPage } from './panel.js';
+import { date as documentDate, itemTable, orderLink } from './documentos-venta.js';
 import {access,current,updateProfile,placeOrder,register,recover,resend,logout,watchSession} from './cuentas.js';
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -221,6 +222,7 @@ if (orderConfirmation) {
    <h2 id="orderConfirmationTitle">¡Gracias por tu pedido!</h2>
    <p id="orderConfirmationMessage">Tu pedido quedó registrado. Puedes consultar los detalles en tu cuenta.</p>
    <p class="nn-order-confirmation-reference">Pedido <strong></strong></p>
+   <div class="nn-confirmation-summary"></div>
    <div class="nn-order-confirmation-actions">
     <a class="nn-primary" href="pedidos.html">Ver mis pedidos <span aria-hidden="true">↗</span></a>
     <button type="submit" class="nn-order-confirmation-dismiss">Cerrar</button>
@@ -235,15 +237,22 @@ checkoutForm?.addEventListener('submit',async e=>{
  try{
   profile=await current();
   if(!profile){auth();button.disabled=false;return}
-  const delivery=Object.fromEntries(["firstName","lastName","address","address2","country","province","zip","email"].map(id=>[id,document.getElementById(id).value]));
+  const delivery=Object.fromEntries(["firstName","lastName","address","address2","country","province","zip","email","documento"].map(id=>[id,document.getElementById(id).value.trim()]));
   const payload=JSON.stringify({items,delivery});
   if(pendingOrder?.payload!==payload)pendingOrder={id:crypto.randomUUID(),payload};
   const reference = pendingOrder.id;
-  await placeOrder(items,delivery,reference);
+  const result = await placeOrder(items,delivery,reference);
   pendingOrder=null;
   save([]);f.reset();f.classList.remove('was-validated');
   orderConfirmation.querySelector('.nn-order-confirmation-reference strong').textContent =
    '#' + reference.slice(0, 8).toUpperCase();
+  orderConfirmation.querySelector('.nn-order-confirmation-actions a').href = orderLink(reference);
+  orderConfirmation.querySelector('.nn-order-confirmation-actions a').textContent = 'Ver pedido y factura';
+  const summary = orderConfirmation.querySelector('.nn-confirmation-summary');
+  summary.innerHTML = result.order
+   ? '<p>'+esc(delivery.firstName+' '+delivery.lastName)+' · '+documentDate(result.order.created_at)+'</p>'+
+     itemTable(result.order.items ?? [])+'<p><strong>Total: '+money(Number(result.order.total))+'</strong></p>'
+   : '<p>Consulta el resumen completo desde el detalle del pedido.</p>';
   orderConfirmation.showModal();
  }catch(err){alert(err.message);refresh()}
 });

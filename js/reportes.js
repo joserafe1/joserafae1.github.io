@@ -1,3 +1,5 @@
+import { webInvoice } from './documentos-venta.js';
+
 const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santo_Domingo', year: 'numeric', month: '2-digit', day: '2-digit' });
 const displayDate = value => value ? value.split('-').reverse().join('/') : '';
 const orderDay = value => dayFormat.format(new Date(value));
@@ -64,13 +66,16 @@ function salesReport(db, online, filters) {
       }],
     };
   });
-  const checkout = online.map(order => ({
+  const checkout = online.map(order => {
+    const invoice = webInvoice(order);
+    return ({
     id: '#' + order.id.slice(0, 8).toUpperCase(), date: orderDay(order.created_at), total: cents(order.total),
-    received: 0, pending: 0, source: 'Tienda', status: 'Sin registro de pago',
+    received: cents(invoice.paid ?? 0), pending: cents(invoice.due ?? 0), source: 'Tienda', status: invoice.status,
     lines: (order.items ?? []).map(item => ({
       code: item.img || '', name: item.name, quantity: Number(item.qty), amount: cents(item.price) * Number(item.qty),
     })),
-  }));
+    });
+  });
   const rows = [...checkout, ...manual]
     .filter(order => (!filters.from || order.date >= filters.from) && (!filters.to || order.date <= filters.to))
     .sort((a, b) => compare(b.date, a.date) || compare(b.id, a.id));
@@ -89,7 +94,7 @@ function salesReport(db, online, filters) {
   return {
     rows, total: sum(rows, order => order.total), paid: sum(rows, order => order.received),
     pending: sum(rows, order => order.pending),
-    unconfirmed: sum(rows.filter(order => order.source === 'Tienda'), order => order.total),
+    unconfirmed: sum(rows.filter(order => order.status === 'Sin registro de pago'), order => order.total),
     products: [...products.values()].sort((a, b) => b.quantity - a.quantity || b.amount - a.amount || compare(a.name, b.name)),
     days: [...days].slice(0, 12).reverse(),
   };
@@ -158,7 +163,7 @@ function salesView(db, online, filters, ui) {
   return {
     title, period, filtersHtml,
     body: `<div class="report-metrics">${totals.map((value, index) => metric(labels[index], index ? money(value) : value)).join('')}</div>
-      <p>Los pedidos web quedan sin registro de pago hasta que exista un cobro vinculado en el sistema. El importe por producto se calcula antes de impuestos adicionales del pedido.</p>
+      <p>Los pedidos web se incluyen en el saldo pendiente cuando el registro de pagos está disponible. El importe por producto se calcula antes de impuestos adicionales del pedido.</p>
       <section class="report-block"><h3>Importe de pedidos por día</h3><p>Hasta los últimos 12 días con actividad del período.</p>${chart}</section>
       <section class="report-block"><h3>Productos más vendidos</h3>${table(headings.products, products.map(row => [...row.slice(0, 3).map(esc), money(row[3])]))}</section>
       <section class="report-block"><h3>Detalle de pedidos</h3>${table(headings.orders, orders.map(row => [...row.slice(0, 5).map(esc), money(row[5])]))}</section>`,

@@ -1,0 +1,42 @@
+.nn-doc-dialog { width:min(880px, 94vw) }
+.nn-sale-document, .nn-order-detail {
+  padding:clamp(14px,3vw,28px);
+  border:1px solid var(--account-line,#a1adbd);
+  background:var(--account-surface,#fff);
+  overflow-wrap:anywhere;
+}
+.dark-mode .nn-sale-document, .dark-mode .nn-order-detail { background:var(--account-surface,#1b2028); border-color:#596575 }
+.nn-doc-heading { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:12px; border-bottom:2px solid currentColor; padding-bottom:10px; margin-bottom:16px }
+.nn-doc-heading h2 { margin:.3rem 0 }
+.nn-doc-heading strong { letter-spacing:.055em }
+.nn-doc-heading small { display:block }
+.nn-doc-meta, .nn-doc-totals { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:.65rem; margin:0 0 16px }
+.nn-doc-meta dt, .nn-doc-totals dt { font-size:.8em }
+.nn-doc-meta dd, .nn-doc-totals dd { margin:0; font-weight:600 }
+.nn-doc-totals { margin:16px 0; border:1px solid #8797ad66; padding:12px }
+.nn-doc-overflow { overflow:auto; margin-bottom:12px }
+.nn-doc-overflow table { width:100%; border-collapse:collapse; font-size:.86em; text-align:left }
+.nn-doc-overflow :is(th,td) { padding:7px; border:1px solid #8797ad66 }
+.nn-doc-overflow small { display:block }
+.nn-doc-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
+.nn-doc-actions button { background:#111a31; color:white; padding:.55em .85em; border:1px solid #8797ad66; border-radius:6px }
+.nn-order-detail-items { display:grid; gap:10px; margin-bottom:20px }
+.nn-order-detail-items article { display:flex; align-items:center; gap:12px; padding:10px; border:1px solid #8797ad66 }
+.nn-order-detail-items p { margin:.2rem 0 }
+.nn-order-detail-photo { width:64px; flex:0 0 64px }
+.nn-order-detail-photo img { width:100%; height:80px; object-fit:cover }
+.nn-confirmation-summary { text-align:left }
+.nn-order-confirmation:has(.nn-confirmation-summary) { width:min(640px, calc(100% - 2rem)) }
+#nn-sale-print-copy { display:none }
+
+@media print {
+  body.nn-print-sales { color-scheme:light; background:white !important; color:#111 !important }
+  body.nn-print-sales { overflow:visible !important }
+  body.nn-print-sales > :not(#nn-sale-print-copy), body.nn-print-sales .nn-doc-actions { display:none !important }
+  body.nn-print-sales #nn-sale-print-copy { display:block }
+  body.nn-print-sales .nn-sale-document { border:1px solid #777; background:white; color:#111 }
+  body.nn-print-sales .nn-sale-document :is(th,td,small) { background:white; color:#111 }
+  body.nn-print-sales .nn-doc-overflow { overflow:visible }
+  body.nn-print-sales .nn-sale-document thead { display:table-header-group }
+  body.nn-print-sales .nn-sale-document :is(tr,.nn-doc-heading,.nn-doc-totals) { break-inside:avoid }
+}
