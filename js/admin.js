@@ -1,8 +1,8 @@
 import { backend } from './backend.js';
 import { current, logout } from './cuentas.js';
-import { reportFilters, renderReport, downloadReportCsv, minimumStock } from './reportes.js?v=inventario-2';
-import { invoiceView, receiptView, webInvoice, missingSalesSchema, invoiceDay, printInvoices, date as documentDate, money as documentMoney } from './documentos-venta.js';
-import { manualInvoice, manualReceipt, clientDirectory, renderDirectory } from './admin-ventas.js';
+import { reportFilters, renderReport, downloadReportCsv, minimumStock } from './reportes.js?v=pedido-1';
+import { invoiceView, receiptView, webInvoice, missingSalesSchema, invoiceDay, printInvoices, lineSubtotal, date as documentDate, money as documentMoney } from './documentos-venta.js';
+import { manualInvoice, manualReceipt, clientDirectory, renderDirectory, manualOrderItems, manualOrderTotals, registerManualOrder } from './admin-ventas.js?v=pedido-1';
 'use strict';
 const $=s=>document.querySelector(s);
 const pages={panel:'Panel Principal',clientes:'Clientes',productos:'Productos',pedidos:'Pedidos',reportes:'Reportes',pagos:'Pagos',configuracion:'Configuración'};
@@ -82,6 +82,79 @@ function editProduct(id){
  },{productEditor:true,saveLabel:id?'Guardar':'Crear',clear:!id});
 }
 function choice(name,label,items){return '<label>'+label+'<select required name="'+name+'">'+items.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>'}
+function newOrder(){
+ const available=db.products.filter(product=>product.stock>0);
+ if(!db.clients.length||!available.length) return modal('Nuevo pedido','<p>Registra un cliente y asigna existencias a por lo menos un producto para crear un pedido.</p>');
+ const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Santo_Domingo'}).format(new Date());
+ const orderId=next(db.orders,'PED');
+ const tax=Number(db.company.tax);
+ const products=new Map(available.map(product=>[product.id,product]));
+ const options='<option value="">Seleccionar producto</option>'+available.map(product=>
+  `<option value="${esc(product.id)}">${esc(product.name)}</option>`).join('');
+ const rowHtml=`<tr><td><output data-code>—</output></td>
+  <td><select data-product aria-label="Producto" required>${options}</select></td>
+  <td><input data-quantity type="number" aria-label="Cantidad" value="1" min="1" step="1" required></td>
+  <td><output data-price>—</output></td><td><output data-subtotal>—</output></td>
+  <td><button type="button" data-remove-line aria-label="Quitar producto">Quitar</button></td></tr>`;
+ let orderLines;
+ const readLines=()=>Array.from(orderLines.rows,row=>({
+  productId:row.querySelector('[data-product]').value, qty:row.querySelector('[data-quantity]').valueAsNumber,
+ }));
+ function updateAmounts(){
+  const items=readLines().map(({productId,qty},index)=>{
+   const row=orderLines.rows[index], product=products.get(productId);
+   const hasQuantity=product&&Number.isSafeInteger(qty)&&qty>0;
+   row.querySelector('[data-code]').textContent=product?(product.sku||product.id):'—';
+   row.querySelector('[data-price]').textContent=product?money(product.price):'—';
+   row.querySelector('[data-subtotal]').textContent=hasQuantity?money(lineSubtotal({price:product.price,qty})):'—';
+   row.querySelector('[data-remove-line]').disabled=orderLines.rows.length===1;
+   return {price:Number(product?.price??0),qty:hasQuantity?qty:0};
+  });
+  const {subtotal,total}=manualOrderTotals(items,tax);
+  $('#orderTax').textContent=money((total-subtotal)/100);
+  $('#orderTotal').textContent=money(total/100);
+ }
+ modal('Nuevo pedido',`<div class="order-fields">
+  ${field('number','Número de pedido',orderId,'text','readonly')}
+  ${choice('client','Cliente',[['','Seleccionar cliente'],...db.clients.map(client=>[client.id,client.name])])}
+  ${field('date','Fecha',date,'date')}
+ </div><div class="table order-lines"><table aria-label="Productos del pedido">
+  <thead><tr><th>Código</th><th>Producto</th><th>Cantidad</th><th>Precio unitario</th><th>Subtotal</th><th>Acción</th></tr></thead>
+  <tbody id="orderLines">${rowHtml}</tbody></table></div>
+ <button type="button" id="addOrderLine">+ Agregar producto</button>
+ <dl class="order-totals"><div><dt>ITBIS (${esc(tax)} %)</dt><dd><output id="orderTax"></output></dd></div>
+  <div><dt>Monto total (DOP)</dt><dd><output id="orderTotal"></output></dd></div></dl>`,values=>{
+  const customer=db.clients.find(client=>client.id===values.client);
+  if(!customer) throw new Error('Selecciona un cliente válido.');
+  registerManualOrder(db,{
+   id:orderId, client:customer.name, clientId:customer.id, clientDoc:customer.doc, clientEmail:customer.email,
+   date:values.date, tax, invoice:next(db.orders.filter(order=>order.invoice).map(order=>({id:order.invoice})),'FAC'),
+   issued:date, company:{...db.company},
+  },readLines());
+ },{dialogClass:'order-editor',saveLabel:'Crear',clear:true,onReset:event=>{
+  event.preventDefault();
+  event.currentTarget.elements.client.value='';
+  event.currentTarget.elements.date.value=date;
+  orderLines.innerHTML=rowHtml;
+  updateAmounts();
+  event.currentTarget.elements.client.focus();
+ }});
+ orderLines=$('#orderLines');
+ orderLines.oninput=updateAmounts;
+ orderLines.onclick=event=>{
+  const remove=event.target.closest('[data-remove-line]');
+  if(!remove||remove.disabled) return;
+  remove.closest('tr').remove();
+  updateAmounts();
+  $('#addOrderLine').focus();
+ };
+ $('#addOrderLine').onclick=()=>{
+  orderLines.insertAdjacentHTML('beforeend',rowHtml);
+  updateAmounts();
+  orderLines.lastElementChild.querySelector('select').focus();
+ };
+ updateAmounts();
+}
 function settings(){const c=db.company;return '<div class="panels">'+card('Datos de la empresa','<p>Esta información aparece en el encabezado de las facturas.</p><form id="company">'+field('name','Nombre de la empresa',c.name)+['Documento fiscal','Teléfono','Correo','Dirección'].map((l,i)=>field('info'+i,l,c['info'+i],i===2?'email':'text','')).join('')+field('tax','IVA por defecto (%)',c.tax,'number','required min="0" max="100" step=".01"')+field('note','Nota al pie de la factura',c.note,'text','')+'<button>Guardar cambios</button></form>')+card('Roles y permisos','<h3>Administrador</h3><p>Acceso a clientes, inventario, pedidos, facturación, cobros y configuración.</p><small>Los registros se guardan en la base de datos de NO NAME.</small>')+'</div>'}
 const accountName = client => [client?.nombre, client?.apellido].filter(Boolean).join(' ');
 const deliveryName = address => [address?.firstName, address?.lastName].filter(Boolean).join(' ');
@@ -284,7 +357,7 @@ function listing(){
  rows=db.products.filter(p=>matches(p.name,p.id,p.sku)&&(!filter||filter==='Todas las categorías'||p.category===filter)).map(p=>[esc(p.name)+'<small>'+esc(p.sku||p.id)+'</small>',esc(p.category),money(p.price),p.stock,badge(p.stock<=minimumStock(p)?'Stock bajo':'Disponible'),btn('product','Editar / Stock',p.id)+btn('deleteProduct','Eliminar',p.id)]);
  }else if(page==='pedidos'){
  tools=search('Buscar por pedido o cliente')+'IVA aplicado: '+esc(db.company.tax)+'%'+btn('order','＋ Nuevo pedido');heads=['Pedido','Cliente','Ítems','Fecha','Estado','Total','Acciones'];
- rows=db.orders.filter(o=>matches(o.id,o.client)).map(o=>[o.id,esc(o.client),o.qty,o.date,badge(o.invoice?'Facturado':'Pendiente'),money(o.total/100),o.invoice?'':btn('invoice','Facturar',o.id)]);
+ rows=db.orders.filter(o=>matches(o.id,o.client)).map(o=>[esc(o.id),esc(o.client),o.qty,esc(o.date),badge(o.invoice?'Facturado':'Pendiente'),money(o.total/100),btn('viewManualOrder','Ver pedido',o.id)+(o.invoice?'':btn('invoice','Facturar',o.id))]);
  }else{
  tools='Registra cobros contra facturas pendientes o parciales.'+btn('payment','＋ Registrar pago');heads=['Pago','Factura','Cliente','Método','Referencia','Fecha','Monto','Acciones'];
  rows=db.payments.map(p=>[p.id,p.invoice,esc(db.orders.find(o=>o.invoice===p.invoice)?.client),badge(p.method),esc(p.ref),esc(p.date),money(p.cents/100),btn('receipt','Ver comprobante',p.id)+btn('deletePayment','Eliminar',p.id)]);
@@ -342,13 +415,18 @@ function render(){
 }
 async function change(fn){const before=structuredClone(db);try{fn();await persist();render()}catch(err){db=before;throw err}}
 
-function modal(title,html,submit,{external=false,productEditor=false,saveLabel='Guardar',clear=false}={}){
+function modal(title,html,submit,{external=false,productEditor=false,dialogClass,saveLabel='Guardar',clear=false,onReset}={}){
  const dlg=$('dialog');$('#editor h2').textContent=title;$('#fields').innerHTML=html;$('#feedback').textContent='';$('#save').hidden=!submit;$('#cancel').textContent=submit?'Cancelar':'Cerrar';
- dlg.classList.remove('nn-doc-dialog');
+ dlg.classList.remove('nn-doc-dialog','order-editor');
+ if(dialogClass) dlg.classList.add(dialogClass);
  dlg.classList.toggle('product-editor',productEditor);
  $('#save').textContent=saveLabel;
  $('#clearEditor').hidden=!clear;
- $('#editor').onreset=()=>{$('#feedback').textContent='';$('#fields input')?.focus()};
+ $('#editor').onreset=event=>{
+  $('#feedback').textContent='';
+  if(onReset) onReset(event);
+  else $('#fields input')?.focus();
+ };
  $('#editor').onsubmit=async e=>{e.preventDefault();if(!submit)return;const values=Object.fromEntries(new FormData(e.target));$('#save').disabled=true;
  try{
   let show;
@@ -402,16 +480,16 @@ function salesAction(e){
  }else if(action==='product'){
  editProduct(id);
  }else if(action==='order'){
- const available=db.products.filter(p=>p.stock>0);
- if(!db.clients.length||!available.length)return modal('Nuevo pedido','<p>Registra un cliente y asigna existencias a por lo menos un producto para crear un pedido.</p>');
- modal('Nuevo pedido',choice('client','Cliente',db.clients.map(c=>[c.id,c.name]))+choice('product','Producto',available.map(p=>[p.id,p.name+' · '+money(p.price)]))+field('qty','Cantidad',1,'number','required min="1" step="1"'),v=>{
- const p=db.products.find(x=>x.id===v.product),qty=Number(v.qty);
- if(!Number.isSafeInteger(qty)||qty<1||qty>p.stock)throw Error('La cantidad supera las existencias disponibles.');
- const subtotal=Math.round(p.price*100)*qty,tax=Number(db.company.tax);
- const customer=db.clients.find(c=>c.id===v.client);
- db.orders.push({id:next(db.orders,'PED'),client:customer.name,clientId:customer.id,clientDoc:customer.doc,clientEmail:customer.email,
-  product:p.name,productId:p.id,qty,date:today(),subtotal,tax,total:subtotal+Math.round(subtotal*tax/100),
-  invoice:next(db.orders.filter(x=>x.invoice).map(x=>({id:x.invoice})),'FAC'),issued:today(),company:{...db.company}});p.stock-=qty});
+ newOrder();
+ }else if(action==='viewManualOrder'){
+  const order=db.orders.find(entry=>entry.id===id);
+  if(order){
+   const rows=manualOrderItems(order).map(item=>[esc(item.code||'—'),esc(item.name),esc(item.qty),money(item.price),
+    money(order.items?lineSubtotal(item):order.subtotal/100)]);
+   modal('Pedido '+order.id,'<p>'+esc(order.client)+' · '+documentDate(order.date)+'</p>'+
+    table(['Código','Producto','Cantidad','Precio unitario','Subtotal'],rows)+
+    '<p><strong>Monto total '+money(order.total/100)+'</strong></p>',null,{dialogClass:'order-editor'});
+  }
  }else if(action==='invoice'){
  const o=db.orders.find(x=>x.id===id);modal('Emitir factura','<p>'+esc(o.client)+' · '+money(o.total/100)+'</p>',()=>{o.invoice=next(db.orders.filter(x=>x.invoice).map(x=>({id:x.invoice})),'FAC');o.issued=today();o.company={...db.company}});
  }else if(action==='view'){

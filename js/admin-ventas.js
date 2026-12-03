@@ -1,5 +1,36 @@
 import { esc, money, webInvoice } from './documentos-venta.js';
 
+export function manualOrderItems(order) {
+  return order.items ?? [{
+    productId:order.productId, code:order.productId, name:order.product,
+    qty:Number(order.qty), price:Number(order.subtotal) / (Number(order.qty) || 1) / 100,
+  }];
+}
+
+export function manualOrderTotals(items, tax) {
+  const qty = items.reduce((total, item) => total + item.qty, 0);
+  const subtotal = items.reduce((total, item) => total + Math.round(item.price * 100) * item.qty, 0);
+  return { qty, subtotal, total:subtotal + Math.round(subtotal * tax / 100) };
+}
+
+export function registerManualOrder(db, order, selections) {
+  const products = new Map(db.products.map(product => [product.id, product]));
+  const requested = new Map();
+  const items = selections.map(({productId, qty}) => {
+    const product = products.get(productId);
+    if (!product || !Number.isSafeInteger(qty) || qty < 1) throw new Error('Selecciona un producto y una cantidad válida en cada línea.');
+    const quantity = (requested.get(productId) ?? 0) + qty;
+    if (quantity > product.stock) throw new Error('La cantidad supera las existencias disponibles de ' + product.name + '.');
+    requested.set(productId, quantity);
+    return {productId, code:product.sku || productId, name:product.name, qty, price:Number(product.price)};
+  });
+  if (!items.length) throw new Error('Agrega al menos un producto.');
+  const totals = manualOrderTotals(items, order.tax);
+  if (!Number.isSafeInteger(totals.total)) throw new Error('El monto del pedido está fuera del rango admitido.');
+  for (const [id, quantity] of requested) products.get(id).stock -= quantity;
+  db.orders.push({...order, ...totals, items});
+}
+
 export function manualInvoice(order, db) {
   const client = db.clients.find(entry => entry.id === order.clientId) ||
     (order.clientId ? undefined : db.clients.find(entry => entry.name === order.client));
@@ -12,7 +43,7 @@ export function manualInvoice(order, db) {
     subtotal:order.subtotal / 100, tax:(order.total - order.subtotal) / 100, total:order.total / 100,
     paid:paid / 100, due:Math.max(0, order.total - paid) / 100,
     status:paid >= order.total ? 'Pagada' : paid ? 'Parcial' : 'Pendiente',
-    items:[{ code:order.productId, name:order.product, qty:order.qty, price:order.subtotal / order.qty / 100 }],
+    items:manualOrderItems(order),
   };
 }
 

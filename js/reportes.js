@@ -1,4 +1,5 @@
 import { webInvoice } from './documentos-venta.js';
+import { manualOrderItems } from './admin-ventas.js?v=pedido-1';
 
 const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santo_Domingo', year: 'numeric', month: '2-digit', day: '2-digit' });
 const displayDate = value => value ? value.split('-').reverse().join('/') : '';
@@ -31,23 +32,21 @@ function inventoryReport(products, filters) {
 }
 
 function salesReport(db, online, filters) {
-  const productsById = new Map(db.products.map(product => [product.id, product]));
   const payments = new Map();
   for (const payment of db.payments) {
     payments.set(payment.invoice, (payments.get(payment.invoice) || 0) + Number(payment.cents));
   }
   const manual = db.orders.map(order => {
-    const current = productsById.get(order.productId) ?? db.products.find(product => product.name === order.product);
     const received = order.invoice ? payments.get(order.invoice) || 0 : 0;
     const total = Number(order.total);
     const pending = Math.max(0, total - received);
     return {
       id: order.id, date: order.date, total, received, pending, source: 'Administración',
       status: !order.invoice ? 'Sin facturar' : pending === 0 ? 'Pagado' : received ? 'Parcial' : 'Pendiente',
-      lines: [{
-        code: order.productId || current?.id || '', name: order.product, quantity: Number(order.qty),
-        amount: Number(order.subtotal),
-      }],
+      lines: manualOrderItems(order).map(item => ({
+        code: item.productId || db.products.find(product => product.name === item.name)?.id || '',
+        name: item.name, quantity: item.qty, amount: order.items ? cents(item.price) * item.qty : Number(order.subtotal),
+      })),
     };
   });
   const checkout = online.map(order => {
