@@ -3,6 +3,7 @@ import { current, logout } from './cuentas.js';
 import { reportFilters, renderReport, downloadReportCsv, minimumStock } from './reportes.js?v=pedido-1';
 import { invoiceView, receiptView, webInvoice, missingSalesSchema, invoiceDay, printInvoices, lineSubtotal, date as documentDate, money as documentMoney } from './documentos-venta.js';
 import { manualInvoice, manualReceipt, clientDirectory, renderDirectory, manualOrderItems, manualOrderTotals, registerManualOrder } from './admin-ventas.js?v=pedido-1';
+import { bindFiscalDocument, validateFiscalDocument } from './documentos-fiscales.js';
 'use strict';
 const $=s=>document.querySelector(s);
 const pages={panel:'Panel Principal',clientes:'Clientes',productos:'Productos',pedidos:'Pedidos',reportes:'Reportes',pagos:'Pagos',configuracion:'Configuración'};
@@ -55,6 +56,8 @@ function storefrontDashboard(){
   storeRecords(false,matches,{preview:true})+storeRecords(true,matches,{preview:true})+'</section>';
 }
 function field(name,label,value='',type='text',attrs='required'){return '<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>'}
+const fiscalField = (name,value,required='') => field(name,'Cédula / RNC',value,'text',
+ `data-fiscal-document inputmode="numeric" placeholder="000-0000000-0" ${required}`);
 function editProduct(id){
  const product=db.products.find(entry=>entry.id===id);
  if(id&&!product) return;
@@ -155,7 +158,7 @@ function newOrder(){
  };
  updateAmounts();
 }
-function settings(){const c=db.company;return '<div class="panels">'+card('Datos de la empresa','<p>Esta información aparece en el encabezado de las facturas.</p><form id="company">'+field('name','Nombre de la empresa',c.name)+['Documento fiscal','Teléfono','Correo','Dirección'].map((l,i)=>field('info'+i,l,c['info'+i],i===2?'email':'text','')).join('')+field('tax','IVA por defecto (%)',c.tax,'number','required min="0" max="100" step=".01"')+field('note','Nota al pie de la factura',c.note,'text','')+'<button>Guardar cambios</button></form>')+card('Roles y permisos','<h3>Administrador</h3><p>Acceso a clientes, inventario, pedidos, facturación, cobros y configuración.</p><small>Los registros se guardan en la base de datos de NO NAME.</small>')+'</div>'}
+function settings(){const c=db.company;return '<div class="panels">'+card('Datos de la empresa','<p>Esta información aparece en el encabezado de las facturas.</p><form id="company">'+field('name','Nombre de la empresa',c.name)+fiscalField('info0',c.info0,'required')+['Teléfono','Correo','Dirección'].map((l,i)=>field('info'+(i+1),l,c['info'+(i+1)],i===1?'email':'text','')).join('')+field('tax','IVA por defecto (%)',c.tax,'number','required min="0" max="100" step=".01"')+field('note','Nota al pie de la factura',c.note,'text','')+'<button>Guardar cambios</button></form>')+card('Roles y permisos','<h3>Administrador</h3><p>Acceso a clientes, inventario, pedidos, facturación, cobros y configuración.</p><small>Los registros se guardan en la base de datos de NO NAME.</small>')+'</div>'}
 const accountName = client => [client?.nombre, client?.apellido].filter(Boolean).join(' ');
 const deliveryName = address => [address?.firstName, address?.lastName].filter(Boolean).join(' ');
 const reference = order => '#' + order.id.slice(0,8).toUpperCase();
@@ -411,7 +414,19 @@ function render(){
  }
  if($('#search'))$('#search').oninput=e=>{query=e.target.value;const pos=e.target.selectionStart;render();$('#search').focus();$('#search').setSelectionRange(pos,pos)};
  if($('#filter'))$('#filter').onchange=e=>{filter=e.target.value;render()};
- if($('#company'))$('#company').onsubmit=async e=>{e.preventDefault();await change(()=>db.company=Object.fromEntries(new FormData(e.target)));alert('Configuración guardada.')};
+ const companyForm=$('#company');
+ if(companyForm){
+  const fiscal=companyForm.elements.info0;
+  bindFiscalDocument(fiscal);
+  companyForm.onsubmit=async event=>{
+   event.preventDefault();
+   validateFiscalDocument(fiscal);
+   if(!fiscal.reportValidity()) return;
+   const values=Object.fromEntries(new FormData(companyForm));
+   await change(()=>db.company=values);
+   alert('Configuración guardada.');
+  };
+ }
 }
 async function change(fn){const before=structuredClone(db);try{fn();await persist();render()}catch(err){db=before;throw err}}
 
@@ -422,12 +437,16 @@ function modal(title,html,submit,{external=false,productEditor=false,dialogClass
  dlg.classList.toggle('product-editor',productEditor);
  $('#save').textContent=saveLabel;
  $('#clearEditor').hidden=!clear;
+ const fiscal=$('#fields [data-fiscal-document]');
+ if(fiscal) bindFiscalDocument(fiscal);
  $('#editor').onreset=event=>{
   $('#feedback').textContent='';
   if(onReset) onReset(event);
   else $('#fields input')?.focus();
  };
- $('#editor').onsubmit=async e=>{e.preventDefault();if(!submit)return;const values=Object.fromEntries(new FormData(e.target));$('#save').disabled=true;
+ $('#editor').onsubmit=async e=>{e.preventDefault();if(!submit)return;
+ if(fiscal&&!validateFiscalDocument(fiscal)){fiscal.reportValidity();return;}
+ const values=Object.fromEntries(new FormData(e.target));$('#save').disabled=true;
  try{
   let show;
   if(external) show=await submit(values);
@@ -474,7 +493,7 @@ function salesAction(e){
   if(order) viewStoreOrder(order);
  }else if(action==='client'){
  const c=db.clients.find(x=>x.id===id)||{};
- modal(id?'Editar cliente':'Nuevo cliente',field('name','Nombre',c.name)+field('doc','Documento',c.doc,'text','')+field('email','Correo',c.email,'email','')+field('phone','Teléfono',c.phone,'tel','')+field('address','Dirección',c.address,'text','')
+ modal(id?'Editar cliente':'Nuevo cliente',field('name','Nombre',c.name)+fiscalField('doc',c.doc)+field('email','Correo',c.email,'email','')+field('phone','Teléfono',c.phone,'tel','')+field('address','Dirección',c.address,'text','')
   +field('type','Tipo de cliente',c.type,'text','maxlength="80"')
   +'<label>Estado<select name="active"><option value="Sí">Activo</option><option value="No" '+(c.active==='No'?'selected':'')+'>Inactivo</option></select></label>',v=>{if(!id)db.clients.push(c);Object.assign(c,v,{id:id||next(db.clients.filter(x=>x!==c),'CLI'),date:c.date||today()})});
  }else if(action==='product'){

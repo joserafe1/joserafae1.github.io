@@ -1,6 +1,7 @@
 import { renderCustomerPage } from './panel.js';
 import { date as documentDate, itemTable, orderLink } from './documentos-venta.js';
 import {access,current,updateProfile,placeOrder,register,recover,resend,logout,watchSession} from './cuentas.js';
+import { bindFiscalDocument, validateFiscalDocument } from './documentos-fiscales.js';
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=v=>'RD$ '+v.toLocaleString('es-DO');
@@ -209,6 +210,8 @@ account.onsubmit=async e=>{
 if(location.hash==='#registro')auth(true);
 if(location.hash==='#login')auth();
 const checkoutForm = $('#checkoutForm');
+const checkoutDocument = checkoutForm?.querySelector('#documento');
+if (checkoutDocument) bindFiscalDocument(checkoutDocument);
 const orderConfirmation = checkoutForm ? dialog('nn-order-confirmation', 'Pedido registrado') : null;
 if (orderConfirmation) {
  orderConfirmation.removeAttribute('aria-label');
@@ -232,6 +235,7 @@ if (orderConfirmation) {
 let pendingOrder=null;
 checkoutForm?.addEventListener('submit',async e=>{
  e.preventDefault();const f=e.target,items=cart();if(!items.length)return;
+ if(checkoutDocument) validateFiscalDocument(checkoutDocument);
  if(!f.checkValidity()){f.classList.add('was-validated');f.reportValidity();return}
  const button=f.querySelector('[type=submit]');button.disabled=true;
  try{
