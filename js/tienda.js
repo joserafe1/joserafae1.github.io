@@ -1,8 +1,10 @@
-import { renderCustomerPage } from './panel.js';
+import { renderCustomerPage } from './panel.js?v=pagos-1';
 import { date as documentDate, itemTable, orderLink } from './documentos-venta.js';
-import {access,current,updateProfile,placeOrder,register,recover,resend,logout,watchSession} from './cuentas.js';
+import {access,current,updateProfile,placeOrder,register,recover,resend,logout,watchSession} from './cuentas.js?v=pagos-1';
 import { bindFiscalDocument, validateFiscalDocument } from './documentos-fiscales.js';
+import { demoCard, isDemoCard, paymentMethodLabel, orderStatusLabel } from './pagos-simulados.js';
 const $=s=>document.querySelector(s);
+let checkoutBusy=false;
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=v=>'RD$ '+v.toLocaleString('es-DO');
 const cartKey='nn.cart.items';
@@ -28,7 +30,7 @@ function refresh(){
  $('#cartIcon')?.setAttribute('aria-label','Abrir carrito, '+n+' unidades');
  drawer.innerHTML=`<div class="nn-drawer-content"><header><h2>Carrito <sup>${n}</sup></h2>${close}</header><section>${list}</section><footer><a href="politicas.html">Envíos y devoluciones ↗</a>${n?`<a class="nn-primary" href="checkout.html">Finalizar pedido <b>${money(total(items))}</b></a>`:''}</footer></div>`;
  if($('#orderSummary'))$('#orderSummary').innerHTML=list+(n?'<div class="nn-total">Total <b>'+money(total(items))+'</b></div>':'');
- if($('#checkoutForm'))$('#checkoutForm button[type=submit]').disabled=!n;
+ if($('#checkoutForm'))$('#checkoutForm button[type=submit]').disabled=!n||checkoutBusy;
 }
 function refreshWishes(){
  const items=wishes();
@@ -76,6 +78,18 @@ function accountLabel() {
  const button=$('#profileIcon');
  button.setAttribute('aria-label',profile?'Mi cuenta':'Iniciar sesión');
  button.innerHTML='<i class="bi bi-person-circle" aria-hidden="true"></i> <span>'+(profile?'Mi cuenta':'Iniciar sesión')+'</span>';
+ syncPaymentOptions();
+}
+function syncPaymentOptions(){
+ const fieldset=$('#checkoutPayment');
+ if(!fieldset) return;
+ const enabled=profile?.paymentSimulation===true;
+ fieldset.hidden=!enabled;
+ fieldset.disabled=!enabled||checkoutBusy;
+ $('#checkoutPaymentInfo').hidden=enabled;
+ const cardEnabled=enabled&&$('#payCard').checked;
+ $('#checkoutCard').hidden=!cardEnabled;
+ $('#checkoutCard').disabled=!cardEnabled||checkoutBusy;
 }
 accountLabel();
 watchSession(async()=>{
@@ -212,6 +226,19 @@ if(location.hash==='#login')auth();
 const checkoutForm = $('#checkoutForm');
 const checkoutDocument = checkoutForm?.querySelector('#documento');
 if (checkoutDocument) bindFiscalDocument(checkoutDocument);
+function clearCard(){
+ for(const id of Object.keys(demoCard)) document.getElementById(id).value='';
+}
+$('#checkoutPayment')?.addEventListener('change',event=>{
+ if(event.target.name!=='paymentMethod') return;
+ if(!$('#payCard').checked) clearCard();
+ $('#checkoutError').hidden=true;
+ syncPaymentOptions();
+});
+$('#fillDemoCard')?.addEventListener('click',()=>{
+ for(const [id,value] of Object.entries(demoCard)) document.getElementById(id).value=value;
+ $('#checkoutError').hidden=true;
+});
 const orderConfirmation = checkoutForm ? dialog('nn-order-confirmation', 'Pedido registrado') : null;
 if (orderConfirmation) {
  orderConfirmation.removeAttribute('aria-label');
@@ -234,18 +261,39 @@ if (orderConfirmation) {
 }
 let pendingOrder=null;
 checkoutForm?.addEventListener('submit',async e=>{
- e.preventDefault();const f=e.target,items=cart();if(!items.length)return;
+ e.preventDefault();const f=e.target,items=cart();if(!items.length||checkoutBusy)return;
+ const progress=$('#checkoutProgress'),feedback=$('#checkoutError');
+ feedback.hidden=true;
+ const paymentMethod=profile?.paymentSimulation ? f.elements.paymentMethod.value : '';
  if(checkoutDocument) validateFiscalDocument(checkoutDocument);
  if(!f.checkValidity()){f.classList.add('was-validated');f.reportValidity();return}
- const button=f.querySelector('[type=submit]');button.disabled=true;
+ if(paymentMethod==='tarjeta'){
+  const card=Object.fromEntries(Object.keys(demoCard).map(id=>[id,document.getElementById(id).value]));
+  if(!isDemoCard(card)){
+   clearCard();
+   feedback.textContent='Usa «Rellenar tarjeta de prueba» para completar la simulación.';
+   feedback.hidden=false;
+   return;
+  }
+ }
+ const delivery=Object.fromEntries(["firstName","lastName","address","address2","country","province","zip","email","documento"].map(id=>[id,document.getElementById(id).value.trim()]));
+ checkoutBusy=true;
+ f.querySelector('[type=submit]').disabled=true;
+ syncPaymentOptions();
  try{
   profile=await current();
-  if(!profile){auth();button.disabled=false;return}
-  const delivery=Object.fromEntries(["firstName","lastName","address","address2","country","province","zip","email","documento"].map(id=>[id,document.getElementById(id).value.trim()]));
-  const payload=JSON.stringify({items,delivery});
+  if(!profile){auth();return}
+  if(profile.paymentSimulation!==Boolean(paymentMethod)) throw new Error('Selecciona un método de pago para esta cuenta y vuelve a confirmar.');
+  const payload=JSON.stringify({user:profile.id,items,delivery,paymentMethod});
   if(pendingOrder?.payload!==payload)pendingOrder={id:crypto.randomUUID(),payload};
   const reference = pendingOrder.id;
-  const result = await placeOrder(items,delivery,reference);
+  if(paymentMethod==='tarjeta'){
+   progress.textContent='Conectando con el banco de prueba…';
+   progress.hidden=false;
+   await new Promise(resolve=>setTimeout(resolve,1200));
+   progress.textContent='Tarjeta aprobada en la simulación. Guardando pedido…';
+  }
+  const result = await placeOrder(items,delivery,reference,paymentMethod);
   pendingOrder=null;
   save([]);f.reset();f.classList.remove('was-validated');
   orderConfirmation.querySelector('.nn-order-confirmation-reference strong').textContent =
@@ -253,10 +301,21 @@ checkoutForm?.addEventListener('submit',async e=>{
   orderConfirmation.querySelector('.nn-order-confirmation-actions a').href = orderLink(reference);
   orderConfirmation.querySelector('.nn-order-confirmation-actions a').textContent = 'Ver pedido y factura';
   const summary = orderConfirmation.querySelector('.nn-confirmation-summary');
-  summary.innerHTML = result.order
+  const orderSummary = result.order
    ? '<p>'+esc(delivery.firstName+' '+delivery.lastName)+' · '+documentDate(result.order.created_at)+'</p>'+
      itemTable(result.order.items ?? [])+'<p><strong>Total: '+money(Number(result.order.total))+'</strong></p>'
    : '<p>Consulta el resumen completo desde el detalle del pedido.</p>';
+  const paymentSummary=paymentMethod ? '<p><strong>'+paymentMethodLabel(paymentMethod)+'</strong> · '+
+   orderStatusLabel(paymentMethod==='tarjeta'?'completado':'pendiente')+'</p>' : '';
+  summary.innerHTML=paymentSummary+orderSummary;
   orderConfirmation.showModal();
- }catch(err){alert(err.message);refresh()}
+ }catch(err){
+  feedback.textContent=err.message;
+  feedback.hidden=false;
+ }finally{
+  checkoutBusy=false;
+  progress.hidden=true;
+  syncPaymentOptions();
+  refresh();
+ }
 });

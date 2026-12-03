@@ -5,6 +5,7 @@ import { invoiceView, receiptView, webInvoice, missingSalesSchema, invoiceDay, p
 import { manualInvoice, manualReceipt, clientDirectory, renderDirectory, manualOrderItems, manualOrderTotals, registerManualOrder } from './admin-ventas.js?v=pedido-1';
 import { bindFiscalDocument, validateFiscalDocument } from './documentos-fiscales.js';
 'use strict';
+import { canEditOrderStatus, manualOrderStatuses, orderStatusLabel, paymentMethodLabel } from './pagos-simulados.js';
 const $=s=>document.querySelector(s);
 const pages={panel:'Panel Principal',clientes:'Clientes',productos:'Productos',pedidos:'Pedidos',reportes:'Reportes',pagos:'Pagos',configuracion:'Configuración'};
 const titles={...pages,clientes:'Gestión de Clientes',productos:'Inventario de Productos',pedidos:'Pedidos y Ventas',pagos:'Pagos y Cobros'};
@@ -183,7 +184,7 @@ async function refreshStoreRecords(){
  if(storeData.clients.state==='refreshing'||storeData.orders.state==='refreshing') return;
  const sources=[
   [storeData.clients,'perfiles','id,nombre,apellido,telefono',req=>req.eq('rol','cliente').order('nombre').order('apellido')],
-  [storeData.orders,'pedidos_cliente','id,usuario_id,created_at,items,total,direccion,emisor_factura,pagos_tienda(id,fecha,monto,metodo,referencia,saldo)',req=>req.order('created_at',{ascending:false})],
+  [storeData.orders,'pedidos_cliente','*,pagos_tienda(id,fecha,monto,metodo,referencia,saldo)',req=>req.order('created_at',{ascending:false})],
  ];
  for(const [target] of sources) target.state='refreshing';
  render();
@@ -206,7 +207,7 @@ async function refreshStoreRecords(){
     if(target===storeData.orders) webPaymentsEnabled=true;
    }catch(error){
     if(target!==storeData.orders||!missingSalesSchema(error)) throw error;
-    target.rows=await readStoreRecords(source,'id,usuario_id,created_at,items,total,direccion',sort,key);
+    target.rows=await readStoreRecords(source,'*',sort,key);
     webPaymentsEnabled=false;
    }
    target.state='ready';
@@ -236,7 +237,10 @@ function storeRecords(clients,matches,{preview=false}={}){
    ])
   : visibleRows.filter(order=>matches(reference(order),order.id,storeCustomer(order),order.direccion?.email)).map(order=>[
     esc(reference(order)),esc(storeCustomer(order)),(order.items??[]).reduce((sum,item)=>sum+Number(item.qty||0),0),
-    esc(orderDate(order)),badge('Registrado'),money(order.total),btn('viewStoreOrder','Ver pedido',order.id),
+    esc(orderDate(order)),badge(orderStatusLabel(order.estado_pedido))+
+      (order.metodo_pago?'<small>'+esc(paymentMethodLabel(order.metodo_pago))+'</small>':''),
+    money(order.total),btn('viewStoreOrder','Ver pedido',order.id)+
+      (!preview&&canEditOrderStatus(order)?btn('editStoreOrderStatus','Cambiar estado',order.id):''),
    ]);
  const summary=preview
   ? '<p><a href="#'+(clients?'clientes':'pedidos')+'">'+(clients?'Ver todos los clientes':'Ver todos los pedidos')+'</a></p>'
@@ -252,10 +256,26 @@ function viewStoreOrder(order){
  const lines=(order.items??[]).map(item=>[esc(item.name),esc(item.size),esc(item.qty),money(item.price)]);
  modal('Pedido '+reference(order),
   '<p>'+esc(storeCustomer(order))+' · '+esc(orderDate(order))+'</p>'+
+  (order.metodo_pago?'<p>'+esc(paymentMethodLabel(order.metodo_pago))+' · '+esc(orderStatusLabel(order.estado_pedido))+'</p>':'')+
   table(['Producto','Talla','Cantidad','Precio unitario'],lines)+
   '<p><strong>Total: '+money(order.total)+'</strong></p>'+
   (delivery?'<h3>Datos de entrega</h3><p>'+delivery+'</p>':'')+
   '<small>Referencia: '+esc(order.id)+'</small>');
+}
+
+function editStoreOrderStatus(order){
+ if(!canEditOrderStatus(order)) return;
+ const options=manualOrderStatuses.map(([value,label])=>
+  '<option value="'+value+'"'+(value===order.estado_pedido?' selected':'')+'>'+label+'</option>').join('');
+ modal('Cambiar estado del pedido '+reference(order),
+  '<p>'+esc(paymentMethodLabel(order.metodo_pago))+'</p><label>Estado<select name="status" required>'+options+'</select></label>',
+  async ({status})=>{
+   const {error}=await adminClient.rpc('actualizar_estado_pedido_simulado',{
+    pedido:order.id, estado_actual:order.estado_pedido, nuevo_estado:status,
+   });
+   if(error) throw new Error('No se pudo cambiar el estado. Actualiza el historial e inténtalo de nuevo.');
+   return ()=>{void refreshStoreRecords()};
+  },{external:true});
 }
 
 function openSalesDocument(title,html){
@@ -491,6 +511,9 @@ function salesAction(e){
  }else if(action==='viewStoreOrder'){
   const order=storeData.orders.rows.find(entry=>entry.id===id);
   if(order) viewStoreOrder(order);
+ }else if(action==='editStoreOrderStatus'){
+  const order=storeData.orders.rows.find(entry=>entry.id===id);
+  if(order) editStoreOrderStatus(order);
  }else if(action==='client'){
  const c=db.clients.find(x=>x.id===id)||{};
  modal(id?'Editar cliente':'Nuevo cliente',field('name','Nombre',c.name)+fiscalField('doc',c.doc)+field('email','Correo',c.email,'email','')+field('phone','Teléfono',c.phone,'tel','')+field('address','Dirección',c.address,'text','')

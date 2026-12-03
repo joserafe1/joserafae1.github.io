@@ -1,6 +1,8 @@
 import { renderPersonalInfo } from './mi-informacion.js';
 import { date as documentDate, detailRow, invoiceLink, invoiceView, money as amount, orderLink, person, receiptView, webInvoice, lineSubtotal } from './documentos-venta.js';
 
+import { orderStatusLabel, paymentMethodLabel } from './pagos-simulados.js';
+
 const money = new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' });
 const date = new Intl.DateTimeFormat('es-DO', { dateStyle: 'long', timeZone: 'America/Santo_Domingo' });
 const yearFormat = new Intl.DateTimeFormat('es-DO', { year: 'numeric', timeZone: 'America/Santo_Domingo' });
@@ -23,7 +25,7 @@ function orderCard(order) {
   return `<article class="nn-order-card">
     <div class="nn-order-photos" data-photo-count="${Math.min(items.length, 4)}" aria-hidden="true">${photos}${overflow}</div>
     <div class="nn-order-info">
-      <span class="nn-order-status">Registrado</span>
+      <span class="nn-order-status">${orderStatusLabel(order.estado_pedido)}</span>
       <h3>Pedido #${shortId}</h3>
       <p>${placed}</p>
       <strong>${money.format(order.total)}</strong>
@@ -47,13 +49,14 @@ function customerOrder(order, profile, params) {
     .filter(Boolean).map(escape).join('<br>');
   const items = order.items ?? [];
   return `${crumbs}<section class="nn-order-detail">
-    <div class="nn-doc-heading"><div><span class="nn-order-status">Registrado</span>
+    <div class="nn-doc-heading"><div><span class="nn-order-status">${orderStatusLabel(order.estado_pedido)}</span>
       <h2>Pedido #${escape(order.id.slice(0,8).toUpperCase())}</h2><small>Referencia: ${escape(order.id)}</small></div>
       <a href="${invoiceLink(order.id)}">Ver factura</a></div>
     <dl class="nn-doc-meta">
       ${detailRow('Fecha del pedido',documentDate(order.created_at))}
       ${detailRow('Cliente',invoice.customer)}
       ${detailRow('Cédula/RNC',invoice.customerDoc)}
+      ${order.metodo_pago ? detailRow('Método de pago',paymentMethodLabel(order.metodo_pago)) : ''}
       ${detailRow('Estado de la factura',invoice.status)}
       ${detailRow('Total del pedido',amount(invoice.total))}
       ${detailRow('Pagado',amount(invoice.paid))}
